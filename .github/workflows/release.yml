@@ -18,10 +18,8 @@ jobs:
         include:
           - arch: x64
             runner: windows-latest
-            machine: 0x8664
           - arch: arm64
             runner: windows-11-arm
-            machine: 0xAA64
     steps:
       - name: Check out the tagged source
         uses: actions/checkout@v4
@@ -63,7 +61,6 @@ jobs:
         shell: pwsh
         env:
           ARCH: ${{ matrix.arch }}
-          EXPECTED_MACHINE: ${{ matrix.machine }}
         run: |
           $tag = "${{ github.ref_name }}"
           if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
@@ -78,9 +75,9 @@ jobs:
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
           $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
           $machine = [System.BitConverter]::ToUInt16($bytes, $pe + 4)
-          $expected = [Convert]::ToUInt16($env:EXPECTED_MACHINE, 16)
+          $expected = if ($env:ARCH -eq "arm64") { 0xAA64 } else { 0x8664 }
           if ($machine -ne $expected) {
-            throw "$exe has PE machine 0x$($machine.ToString('X4')), expected $($env:EXPECTED_MACHINE) for $env:ARCH"
+            throw "$exe has PE machine 0x$($machine.ToString('X4')), expected 0x$($expected.ToString('X4')) for $env:ARCH"
           }
 
           New-Item -ItemType Directory -Force -Path dist | Out-Null
