@@ -23,6 +23,7 @@ pub enum EngineCmd {
     DownloadPacks(Vec<String>),
     DownloadAll,
     SetLanguage(String),
+    DetectAny,
     Shutdown,
 }
 
@@ -235,6 +236,44 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 } else {
                     let _ = evt_tx.send(EngineEvt::Ready);
                 }
+            }
+            EngineCmd::DetectAny => {
+                if !listening {
+                    continue;
+                }
+                allowed_langs.clear();
+                let _ = evt_tx.send(EngineEvt::Status("Detecting any language…".into()));
+                if !session_ready {
+                    session_lang = "auto".into();
+                    continue;
+                }
+                let detected = engine
+                    .detect_language(&buffer, &allowed_langs)
+                    .map(|(c, _)| models::normalize_lang(&c))
+                    .filter(|c| pack_for_lang(c).is_some())
+                    .unwrap_or_else(|| {
+                        if session_lang.is_empty() || session_lang == "auto" {
+                            "en".into()
+                        } else {
+                            session_lang.clone()
+                        }
+                    });
+                if let Err(e) = restart_in_language(
+                    &mut engine,
+                    &mut live,
+                    &mut session_lang,
+                    &mut session_ready,
+                    &mut committed,
+                    &mut partial,
+                    &buffer,
+                    &detected,
+                    &evt_tx,
+                ) {
+                    listening = false;
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                    continue;
+                }
+                let _ = evt_tx.send(EngineEvt::Status("Listening…".into()));
             }
             EngineCmd::SetLanguage(lang) => {
                 if !listening {

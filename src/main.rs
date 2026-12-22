@@ -44,6 +44,9 @@ pub const WM_ENGINE: u32 = WM_APP + 2;
 pub const WM_OVERLAY_DONE: u32 = WM_APP + 4;
 pub const WM_OVERLAY_CANCEL: u32 = WM_APP + 5;
 pub const WM_OVERLAY_LANG: u32 = WM_APP + 8;
+pub const WM_OVERLAY_ANY: u32 = WM_APP + 9;
+pub const WM_OVERLAY_MENU: u32 = WM_APP + 10;
+pub const WM_OVERLAY_SCROLL: u32 = WM_APP + 11;
 pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const HOTKEY_DICTATE: i32 = 1;
@@ -291,6 +294,18 @@ unsafe extern "system" fn wnd_proc(
             change_language(app, wparam);
             0
         }
+        WM_OVERLAY_ANY => {
+            detect_any_language(app);
+            0
+        }
+        WM_OVERLAY_MENU => {
+            toggle_language_menu(app);
+            0
+        }
+        WM_OVERLAY_SCROLL => {
+            scroll_language_menu(app, wparam as i32);
+            0
+        }
         WM_TRAY => {
             if lparam as u32 == WM_RBUTTONUP || lparam as u32 == 0x007B {
                 app.tray.popup(
@@ -374,6 +389,9 @@ fn start_dictate(app: &mut App) {
     app.overlay.state.language = app.config.preferred_label();
     app.overlay.state.language_code.clear();
     app.overlay.state.languages = dictation_languages(&app.config);
+    app.overlay.state.detect_any = false;
+    app.overlay.state.lang_menu_open = false;
+    app.overlay.state.lang_menu_scroll = 0;
     app.overlay.state.progress = None;
     app.overlay.show(OverlayMode::Listening);
     unsafe {
@@ -423,14 +441,57 @@ fn change_language(app: &mut App, index: usize) {
     let Some((code, name)) = app.overlay.state.languages.get(index).cloned() else {
         return;
     };
-    if app.overlay.state.language_code == code {
+    app.overlay.state.lang_menu_open = false;
+    app.overlay.state.lang_menu_scroll = 0;
+    if app.overlay.state.language_code == code && !app.overlay.state.detect_any {
+        app.overlay.relayout();
+        app.overlay.refresh();
         return;
     }
+    app.overlay.state.detect_any = false;
     app.overlay.state.language = name;
     app.overlay.state.language_code = code.clone();
     app.overlay.state.status = "Switching language…".into();
+    app.overlay.relayout();
     app.overlay.refresh();
     let _ = app.cmd_tx.send(EngineCmd::SetLanguage(code));
+}
+
+fn detect_any_language(app: &mut App) {
+    if !app.dictating {
+        return;
+    }
+    app.overlay.state.lang_menu_open = false;
+    app.overlay.state.lang_menu_scroll = 0;
+    app.overlay.state.detect_any = true;
+    app.overlay.state.status = "Detecting any language…".into();
+    app.overlay.relayout();
+    app.overlay.refresh();
+    let _ = app.cmd_tx.send(EngineCmd::DetectAny);
+}
+
+fn toggle_language_menu(app: &mut App) {
+    if !app.dictating {
+        return;
+    }
+    app.overlay.state.lang_menu_open = !app.overlay.state.lang_menu_open;
+    if !app.overlay.state.lang_menu_open {
+        app.overlay.state.lang_menu_scroll = 0;
+    }
+    app.overlay.relayout();
+    app.overlay.refresh();
+}
+
+fn scroll_language_menu(app: &mut App, delta: i32) {
+    if !app.dictating || !app.overlay.state.lang_menu_open {
+        return;
+    }
+    let step = if delta > 0 { -1 } else { 1 };
+    let hidden = app.overlay.state.languages.len().saturating_sub(1);
+    let max_scroll = ((hidden as i32 + 2) / 3 - 5).max(0);
+    app.overlay.state.lang_menu_scroll =
+        (app.overlay.state.lang_menu_scroll + step).clamp(0, max_scroll);
+    app.overlay.refresh();
 }
 
 fn finish_dictate(app: &mut App) {

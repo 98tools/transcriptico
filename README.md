@@ -14,7 +14,7 @@ Recognition and language detection run **on-device** with:
 2. Click into any text field (Notepad, browser, Word, chat, …).
 3. Press **Ctrl+Shift+Space**.
 4. Speak. Live text appears in the popup; finished sentences are typed into the app.
-5. If the detected language is wrong, click the right language on the popup. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced.
+5. If the detected language is wrong, click the right language on the popup. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button is first: click it to detect any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
 6. Pause, click **Done**, or press the hotkey again to finish. **Esc** cancels.
 
 Open **Settings** from the tray icon to:
@@ -23,7 +23,7 @@ Open **Settings** from the tray icon to:
 - download only those language packs
 - set how many seconds of silence to wait before dictation stops (1–60)
 
-Language detection is limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly.
+Language detection starts limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly. The globe button on the dictation popup lifts that limit for the current session when you click it.
 
 On first launch the app downloads the shared models plus the packs for your preferred languages. English is the default until you change Settings.
 

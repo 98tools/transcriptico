@@ -18,8 +18,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetWindowLongPtrW, LoadCursorW, RegisterClassW,
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_HREDRAW, CS_VREDRAW,
     GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_PAINT, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreatePen, GetStockObject, LineTo, MoveToEx, NULL_BRUSH, PS_SOLID,
 };
 
 const CLASS: &str = "TinyDictationOverlay";
@@ -39,6 +42,9 @@ pub struct OverlayState {
     pub language: String,
     pub language_code: String,
     pub languages: Vec<(String, String)>,
+    pub detect_any: bool,
+    pub lang_menu_open: bool,
+    pub lang_menu_scroll: i32,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -95,6 +101,9 @@ impl Overlay {
                 language: "Auto".into(),
                 language_code: String::new(),
                 languages: Vec::new(),
+                detect_any: false,
+                lang_menu_open: false,
+                lang_menu_scroll: 0,
                 transcript: String::new(),
                 level: 0.0,
                 progress: None,
@@ -126,12 +135,24 @@ impl Overlay {
         }
     }
 
+    pub fn relayout(&self) {
+        self.layout();
+    }
+
     fn layout(&self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32;
         let scale = dpi / 96.0;
         let w = (520.0 * scale) as i32;
         let h = if self.state.mode == OverlayMode::Listening {
-            (228.0 * scale) as i32
+            let extra = language_bar(
+                w,
+                scale,
+                &self.state.languages,
+                self.state.lang_menu_open,
+                self.state.lang_menu_scroll,
+            )
+            .extra_height;
+            ((228.0 * scale) as i32) + extra
         } else {
             (188.0 * scale) as i32
         };
@@ -186,6 +207,19 @@ unsafe extern "system" fn overlay_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             handle_click(hwnd, x, y);
+            0
+        }
+        WM_MOUSEWHEEL => {
+            let delta = hiword(wparam as u32);
+            let parent = crate::APP_HWND.load(std::sync::atomic::Ordering::SeqCst) as HWND;
+            if !parent.is_null() {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    parent,
+                    crate::WM_OVERLAY_SCROLL,
+                    delta as usize,
+                    0,
+                );
+            }
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -261,6 +295,9 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let language = state.map(|s| s.language.as_str()).unwrap_or("Auto");
     let language_code = state.map(|s| s.language_code.as_str()).unwrap_or("");
     let languages = state.map(|s| s.languages.as_slice()).unwrap_or(&[]);
+    let detect_any = state.map(|s| s.detect_any).unwrap_or(false);
+    let lang_menu_open = state.map(|s| s.lang_menu_open).unwrap_or(false);
+    let lang_menu_scroll = state.map(|s| s.lang_menu_scroll).unwrap_or(0);
     let transcript = state.map(|s| s.transcript.as_str()).unwrap_or("");
     let level = state.map(|s| s.level).unwrap_or(0.0);
     let mode = state.map(|s| s.mode).unwrap_or(OverlayMode::Listening);
@@ -321,7 +358,8 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     );
 
     let chips_top = pad + (32.0 * dpi) as i32;
-    if mode == OverlayMode::Listening && !languages.is_empty() {
+    let bar = language_bar(w, dpi, languages, lang_menu_open, lang_menu_scroll);
+    if mode == OverlayMode::Listening {
         SelectObject(hdc, small_font);
         prep_text(hdc, theme.muted);
         let mut label_rc = RECT {
@@ -338,18 +376,20 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
             &mut label_rc,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
-        for (i, rc) in language_chip_rects(w, dpi, languages.len()) {
-            let selected = languages
-                .get(i)
-                .map(|(code, _)| code == language_code)
-                .unwrap_or(false);
+        draw_any_button(hdc, bar.any, detect_any, theme);
+        for (i, rc) in &bar.chips {
+            let selected = !detect_any
+                && languages
+                    .get(*i)
+                    .map(|(code, _)| code == language_code)
+                    .unwrap_or(false);
             let name = languages
-                .get(i)
+                .get(*i)
                 .map(|(_, name)| name.as_str())
                 .unwrap_or("");
             draw_button(
                 hdc,
-                rc,
+                *rc,
                 name,
                 if selected { theme.accent } else { theme.bg_elev },
                 if selected {
@@ -360,6 +400,56 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
                 small_font,
             );
         }
+        if let Some(more) = bar.more {
+            let hidden_selected = !detect_any
+                && languages.iter().enumerate().any(|(i, (code, _))| {
+                    code == language_code && !bar.chips.iter().any(|(visible, _)| *visible == i)
+                });
+            draw_button(
+                hdc,
+                more,
+                if lang_menu_open { "▴" } else { "▾" },
+                if hidden_selected || lang_menu_open {
+                    theme.accent
+                } else {
+                    theme.bg_elev
+                },
+                if hidden_selected || lang_menu_open {
+                    theme.accent_text
+                } else {
+                    theme.text
+                },
+                small_font,
+            );
+        }
+        if let Some(panel) = bar.menu_panel {
+            let panel_brush = solid_brush(theme.bg_elev);
+            FillRect(hdc, &panel, panel_brush);
+            delete_obj(panel_brush);
+            for (i, rc) in &bar.menu_items {
+                let selected = !detect_any
+                    && languages
+                        .get(*i)
+                        .map(|(code, _)| code == language_code)
+                        .unwrap_or(false);
+                let name = languages
+                    .get(*i)
+                    .map(|(_, name)| name.as_str())
+                    .unwrap_or("");
+                draw_button(
+                    hdc,
+                    *rc,
+                    name,
+                    if selected { theme.accent } else { theme.bg },
+                    if selected {
+                        theme.accent_text
+                    } else {
+                        theme.text
+                    },
+                    small_font,
+                );
+            }
+        }
     }
 
     SelectObject(hdc, body_font);
@@ -368,13 +458,13 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         match mode {
             OverlayMode::Setup => "Downloading TinyASR models for on-device dictation…",
             OverlayMode::Error => status,
-            _ => "Speak now. Click a language if detection is wrong.",
+            _ => "Speak now. Use the globe for any language, or pick one.",
         }
     } else {
         transcript
     };
     let body_top = if mode == OverlayMode::Listening {
-        chips_top + (34.0 * dpi) as i32
+        chips_top + (34.0 * dpi) as i32 + bar.extra_height
     } else {
         pad + (36.0 * dpi) as i32
     };
@@ -420,7 +510,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let hint = match mode {
         OverlayMode::Setup => "First launch downloads models from Hugging Face",
         OverlayMode::Error => "Click Close, or press Esc",
-        _ => "Click a language to correct it     Esc  Cancel",
+        _ => "Globe detects any language     Esc  Cancel",
     };
     let mut hint_rc = RECT {
         left: pad,
@@ -483,36 +573,173 @@ unsafe fn draw_button(
     );
 }
 
-pub fn language_chip_rects(w: i32, dpi: f32, count: usize) -> Vec<(usize, RECT)> {
+pub struct LangBar {
+    pub any: RECT,
+    pub chips: Vec<(usize, RECT)>,
+    pub more: Option<RECT>,
+    pub menu_panel: Option<RECT>,
+    pub menu_items: Vec<(usize, RECT)>,
+    pub extra_height: i32,
+}
+
+pub fn language_bar(
+    w: i32,
+    dpi: f32,
+    languages: &[(String, String)],
+    menu_open: bool,
+    menu_scroll: i32,
+) -> LangBar {
     let pad = (18.0 * dpi) as i32;
     let top = pad + (32.0 * dpi) as i32;
     let bh = (26.0 * dpi) as i32;
     let gap = (6.0 * dpi) as i32;
-    let mut left = pad + (78.0 * dpi) as i32;
-    let mut out = Vec::new();
-    let n = count.min(6);
-    if n == 0 {
-        return out;
-    }
-    let avail = (w - pad - left).max(1);
-    let bw = ((avail - gap * (n as i32 - 1)) / n as i32).clamp((54.0 * dpi) as i32, (110.0 * dpi) as i32);
-    for i in 0..n {
-        let right = (left + bw).min(w - pad);
-        out.push((
-            i,
-            RECT {
-                left,
-                top,
-                right,
-                bottom: top + bh,
-            },
-        ));
-        left = right + gap;
-        if left >= w - pad {
-            break;
+    let any_w = (32.0 * dpi) as i32;
+    let more_w = (34.0 * dpi) as i32;
+    let label_right = pad + (78.0 * dpi) as i32;
+    let any = RECT {
+        left: label_right,
+        top,
+        right: label_right + any_w,
+        bottom: top + bh,
+    };
+    let chips_left = any.right + gap;
+    let row_right = w - pad;
+    let min_bw = (62.0 * dpi) as i32;
+
+    let fit = |left: i32, right: i32, count: usize| -> usize {
+        let avail = (right - left).max(0);
+        let mut n = count;
+        while n > 0 {
+            let need = n as i32 * min_bw + (n as i32 - 1) * gap;
+            if need <= avail {
+                return n;
+            }
+            n -= 1;
+        }
+        0
+    };
+
+    let all_fit = fit(chips_left, row_right, languages.len()) == languages.len();
+    let visible = if all_fit {
+        languages.len()
+    } else {
+        fit(chips_left, row_right - more_w - gap, languages.len())
+    };
+    let more = if all_fit {
+        None
+    } else {
+        Some(RECT {
+            left: row_right - more_w,
+            top,
+            right: row_right,
+            bottom: top + bh,
+        })
+    };
+    let chips_right = more.map(|rc| rc.left - gap).unwrap_or(row_right);
+    let mut chips = Vec::new();
+    if visible > 0 {
+        let avail = (chips_right - chips_left).max(1);
+        let bw = ((avail - gap * (visible as i32 - 1)) / visible as i32)
+            .clamp(min_bw, (110.0 * dpi) as i32);
+        let mut left = chips_left;
+        for i in 0..visible {
+            let right = (left + bw).min(chips_right);
+            chips.push((
+                i,
+                RECT {
+                    left,
+                    top,
+                    right,
+                    bottom: top + bh,
+                },
+            ));
+            left = right + gap;
         }
     }
-    out
+
+    let mut menu_panel = None;
+    let mut menu_items = Vec::new();
+    let mut extra_height = 0;
+    if menu_open && visible < languages.len() {
+        let cols = 3i32;
+        let hidden = languages.len() - visible;
+        let rows_total = ((hidden as i32) + cols - 1) / cols;
+        let visible_rows = rows_total.min(5);
+        let max_scroll = (rows_total - visible_rows).max(0);
+        let scroll = menu_scroll.clamp(0, max_scroll);
+        let panel_top = top + bh + gap;
+        let row_h = bh + gap;
+        extra_height = gap + visible_rows * row_h + (4.0 * dpi) as i32;
+        let panel = RECT {
+            left: pad,
+            top: panel_top,
+            right: w - pad,
+            bottom: panel_top + visible_rows * row_h,
+        };
+        let inner_gap = gap;
+        let cell_w = ((panel.right - panel.left - inner_gap * (cols - 1)) / cols).max(1);
+        for row in 0..visible_rows {
+            for col in 0..cols {
+                let hidden_i = ((scroll + row) * cols + col) as usize;
+                if hidden_i >= hidden {
+                    break;
+                }
+                let left = panel.left + col * (cell_w + inner_gap);
+                menu_items.push((
+                    visible + hidden_i,
+                    RECT {
+                        left,
+                        top: panel.top + row * row_h,
+                        right: left + cell_w,
+                        bottom: panel.top + row * row_h + bh,
+                    },
+                ));
+            }
+        }
+        menu_panel = Some(panel);
+    }
+
+    LangBar {
+        any,
+        chips,
+        more,
+        menu_panel,
+        menu_items,
+        extra_height,
+    }
+}
+
+unsafe fn draw_any_button(hdc: HDC, rc: RECT, selected: bool, theme: Theme) {
+    let bg = if selected { theme.accent } else { theme.bg_elev };
+    let fg = if selected {
+        theme.accent_text
+    } else {
+        theme.accent
+    };
+    let brush = solid_brush(bg);
+    FillRect(hdc, &rc, brush);
+    delete_obj(brush);
+    draw_globe(hdc, rc, fg);
+}
+
+unsafe fn draw_globe(hdc: HDC, rc: RECT, color: u32) {
+    let cx = (rc.left + rc.right) / 2;
+    let cy = (rc.top + rc.bottom) / 2;
+    let r = ((rc.bottom - rc.top) / 2 - 5).max(6);
+    let pen = CreatePen(PS_SOLID, 1, color);
+    let old_pen = SelectObject(hdc, pen);
+    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Ellipse(hdc, cx - r, cy - r, cx + r + 1, cy + r + 1);
+    Ellipse(hdc, cx - r / 2, cy - r, cx + r / 2 + 1, cy + r + 1);
+    MoveToEx(hdc, cx - r + 1, cy, std::ptr::null_mut());
+    LineTo(hdc, cx + r, cy);
+    MoveToEx(hdc, cx - r + 2, cy - r / 2, std::ptr::null_mut());
+    LineTo(hdc, cx + r - 1, cy - r / 2);
+    MoveToEx(hdc, cx - r + 2, cy + r / 2, std::ptr::null_mut());
+    LineTo(hdc, cx + r - 1, cy + r / 2);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    delete_obj(pen);
 }
 
 pub fn button_rect(w: i32, h: i32, dpi: f32, done: bool) -> RECT {
@@ -569,16 +796,51 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     }
     if let Some(overlay) = overlay_from_main(hwnd) {
         if overlay.state.mode == OverlayMode::Listening {
-            for (i, rc) in language_chip_rects(rc.right, dpi, overlay.state.languages.len()) {
-                if hit(rc, x, y) {
+            let bar = language_bar(
+                rc.right,
+                dpi,
+                &overlay.state.languages,
+                overlay.state.lang_menu_open,
+                overlay.state.lang_menu_scroll,
+            );
+            if hit(bar.any, x, y) {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    target,
+                    crate::WM_OVERLAY_ANY,
+                    0,
+                    0,
+                );
+                return;
+            }
+            if let Some(more) = bar.more {
+                if hit(more, x, y) {
                     windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
                         target,
-                        crate::WM_OVERLAY_LANG,
-                        i,
+                        crate::WM_OVERLAY_MENU,
+                        0,
                         0,
                     );
                     return;
                 }
+            }
+            for (i, chip) in bar.chips.iter().chain(bar.menu_items.iter()) {
+                if hit(*chip, x, y) {
+                    windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        target,
+                        crate::WM_OVERLAY_LANG,
+                        *i,
+                        0,
+                    );
+                    return;
+                }
+            }
+            if overlay.state.lang_menu_open {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    target,
+                    crate::WM_OVERLAY_MENU,
+                    0,
+                    0,
+                );
             }
         }
     }
