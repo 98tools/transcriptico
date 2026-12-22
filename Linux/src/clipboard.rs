@@ -2,10 +2,17 @@ pub fn copy_text(text: &str) -> bool {
     if text.is_empty() {
         return false;
     }
+    let mut copied = false;
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
         if clipboard.set_text(text.to_string()).is_ok() {
-            return true;
+            copied = true;
         }
+    }
+    if command_exists("xclip") && pipe_to("xclip", &["-selection", "clipboard"], text) {
+        return true;
+    }
+    if copied {
+        return true;
     }
     if command_exists("wl-copy") {
         return pipe_to("wl-copy", &[], text);

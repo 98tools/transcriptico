@@ -8,9 +8,11 @@ mod inject;
 mod models;
 mod startup;
 mod theme;
+mod rtl;
 mod tray;
 mod ui;
 mod wav;
+mod x11win;
 
 use crate::audio::start_capture;
 use crate::config::Config;
@@ -276,6 +278,9 @@ impl App {
             self.handle_ui(cmd);
         }
         self.follow_focused_box();
+        if self.dictating && !self.settings_open && !self.history_open {
+            inject::keep_target_focused(&self.target);
+        }
         self.pump_events();
         crate::hotkey::set_dictating(self.dictating);
         if let Some(tray) = &self.tray {

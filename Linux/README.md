@@ -18,7 +18,7 @@ Recognition and language detection run **on-device** with:
 6. If the detected language is wrong, hover the popup and click the right language. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button detects any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
 7. Pause, hover and click **Done**, or press the hotkey again to finish. **Esc** cancels.
 
-The first time dictation needs the keyboard, the desktop asks to allow remote keyboard access. The first time the global shortcut is registered, the desktop asks to bind **Ctrl+Alt+Space**. The first dictation may also ask to add **Esc** for cancel. Accept those prompts so dictation can start from another app and type into the focused field.
+The first time dictation needs the keyboard, the desktop asks to allow remote keyboard access. The first time the global shortcut is registered, the desktop asks to bind **Ctrl+Alt+Space**. Later launches reuse that shortcut. Accept the prompt so dictation can start from another app and type into the focused field. **Esc** cancels only while dictation is running.
 
 Open **Settings** from the tray icon, or hover the popup and click the settings button, to:
 

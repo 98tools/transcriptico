@@ -30,6 +30,7 @@ struct Injector {
     portal: Option<PortalSession>,
     a11y: Option<AccessibilityConnection>,
     last_focus: Option<Target>,
+    last_window: Option<u32>,
     cached_focus: Option<Target>,
     cached_at: Instant,
 }
@@ -50,6 +51,7 @@ fn injector() -> &'static Mutex<Injector> {
             portal: None,
             a11y,
             last_focus: None,
+            last_window: None,
             cached_focus: None,
             cached_at: Instant::now() - Duration::from_secs(1),
         })
@@ -66,13 +68,20 @@ pub fn remember_target() -> Target {
 }
 
 pub fn foreground_is_ours() -> bool {
+    if crate::x11win::active_pid() == Some(std::process::id()) {
+        return true;
+    }
     probe_cached_focus()
         .map(|t| t.pid == std::process::id())
         .unwrap_or(false)
 }
 
 pub fn focused_target() -> Option<Target> {
-    probe_cached_focus().filter(|t| t.pid != std::process::id())
+    probe_cached_focus().filter(|t| !is_ours(t))
+}
+
+fn is_ours(target: &Target) -> bool {
+    target.pid == std::process::id()
 }
 
 fn start_focus_poller() {
@@ -106,20 +115,56 @@ fn refresh_focus_cache() {
     guard.cached_at = Instant::now();
     guard.cached_focus = found.clone();
     if let Some(target) = &found {
-        if target.pid != std::process::id() {
+        if !is_ours(target) {
             guard.last_focus = Some(target.clone());
+        }
+    }
+    if crate::x11win::active_pid().is_some_and(|pid| pid != std::process::id()) {
+        if let Some(window) = crate::x11win::active_window() {
+            guard.last_window = Some(window);
         }
     }
 }
 
-pub fn restore_target(target: &Target) {
+pub fn keep_target_focused(target: &Target) {
+    if !foreground_is_ours() {
+        return;
+    }
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    if let Ok(mut last) = LAST.lock() {
+        if last.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    let window = injector().lock().ok().and_then(|guard| guard.last_window);
+    if let Some(window) = window {
+        crate::x11win::activate_window(window);
+    }
     if target.id.is_empty() {
         return;
     }
     if let Ok(mut guard) = injector().lock() {
+        guard.last_focus = Some(target.clone());
         let Injector { runtime, a11y, .. } = &mut *guard;
         let _ = runtime.block_on(grab_focus(a11y.as_ref(), target));
-        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+pub fn restore_target(target: &Target) {
+    let window = injector().lock().ok().and_then(|guard| guard.last_window);
+    if let Some(window) = window {
+        crate::x11win::activate_window(window);
+    }
+    if target.id.is_empty() {
+        std::thread::sleep(Duration::from_millis(40));
+        return;
+    }
+    if let Ok(mut guard) = injector().lock() {
+        guard.last_focus = Some(target.clone());
+        let Injector { runtime, a11y, .. } = &mut *guard;
+        let _ = runtime.block_on(grab_focus(a11y.as_ref(), target));
+        std::thread::sleep(Duration::from_millis(40));
     }
 }
 
@@ -143,10 +188,9 @@ pub fn delete_inserted(text: &str) {
     if n == 0 {
         return;
     }
-    if try_atspi_delete(n) {
-        return;
-    }
-    let _ = with_portal(|runtime, portal| {
+    prepare_target();
+    let _ = ensure_keyboard();
+    let deleted = with_portal(|runtime, portal| {
         runtime.block_on(async {
             for _ in 0..n {
                 tap_keycode(portal, 14).await?;
@@ -154,17 +198,27 @@ pub fn delete_inserted(text: &str) {
             Ok::<(), String>(())
         })
     });
+    if deleted.is_err() {
+        let _ = try_atspi_delete(n);
+    }
 }
 
 pub fn type_text(text: &str) {
     if text.is_empty() {
         return;
     }
+    prepare_target();
+    let before = target_text();
     if try_atspi_insert(text) {
         return;
     }
     let _ = ensure_keyboard();
-    let typed = with_portal(|runtime, portal| {
+    // Paste inserts the whole Unicode string, so Arabic and other scripts
+    // arrive in logical order in the target text box.
+    if paste_text(text) && inserted_since(before.as_deref(), text) {
+        return;
+    }
+    let _ = with_portal(|runtime, portal| {
         runtime.block_on(async {
             for ch in text.chars() {
                 if ch == '\r' {
@@ -179,37 +233,80 @@ pub fn type_text(text: &str) {
             Ok::<(), String>(())
         })
     });
-    if typed.is_err() {
-        paste_text(text);
-    }
 }
 
-fn paste_text(text: &str) {
+fn prepare_target() {
+    let target = injector()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.last_focus.clone())
+        .unwrap_or_else(Target::empty);
+    restore_target(&target);
+}
+
+fn paste_text(text: &str) -> bool {
     let previous = arboard::Clipboard::new()
         .ok()
         .and_then(|mut c| c.get_text().ok());
     if !crate::clipboard::copy_text(text) {
-        return;
+        return false;
     }
-    let _ = with_portal(|runtime, portal| {
+    let pasted = with_portal(|runtime, portal| {
         runtime.block_on(async {
             tap_combo(portal, 29, 47).await?;
             Ok::<(), String>(())
         })
     });
     if let Some(prev) = previous {
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(80));
         let _ = crate::clipboard::copy_text(&prev);
     }
+    pasted.is_ok()
 }
 
 fn try_atspi_insert(text: &str) -> bool {
     let Ok(mut guard) = injector().lock() else {
         return false;
     };
-    let Injector { runtime, a11y, last_focus, .. } = &mut *guard;
+    let Injector {
+        runtime,
+        a11y,
+        last_focus,
+        ..
+    } = &mut *guard;
     let target = last_focus.clone();
-    runtime.block_on(insert_atspi(a11y.as_ref(), target.as_ref(), text))
+    if runtime.block_on(insert_atspi(a11y.as_ref(), target.as_ref(), text)) {
+        return true;
+    }
+    let found = runtime.block_on(probe_focus(a11y.as_ref()));
+    if let Some(found) = found {
+        if !is_ours(&found) {
+            *last_focus = Some(found.clone());
+            return runtime.block_on(insert_atspi(a11y.as_ref(), Some(&found), text));
+        }
+    }
+    false
+}
+
+fn target_text() -> Option<String> {
+    let Ok(mut guard) = injector().lock() else {
+        return None;
+    };
+    let Injector {
+        runtime,
+        a11y,
+        last_focus,
+        ..
+    } = &mut *guard;
+    let target = last_focus.clone();
+    runtime.block_on(read_target_text(a11y.as_ref(), target.as_ref()))
+}
+
+fn inserted_since(before: Option<&str>, text: &str) -> bool {
+    let Some(after) = target_text() else {
+        return false;
+    };
+    after.contains(text) || before.is_some_and(|before| after != before)
 }
 
 fn try_atspi_delete(count: usize) -> bool {
@@ -366,9 +463,57 @@ async fn probe_focus(a11y: Option<&AccessibilityConnection>) -> Option<Target> {
     let a11y = a11y?;
     let root = a11y.root_accessible_on_registry().await.ok()?;
     let apps = root.get_children().await.ok()?;
+    let active_pid = crate::x11win::active_pid();
+    let mut fallback = None;
     for app in apps {
         let pid = process_id(a11y, app.name_as_str()).await.unwrap_or(0);
-        if let Some(found) = find_focused(a11y, app, pid, 0).await {
+        if pid == std::process::id() {
+            continue;
+        }
+        if let Ok(node) = accessible(a11y, &app).await {
+            if let Ok(name) = node.name().await {
+                if name.eq_ignore_ascii_case("transcriptico") {
+                    continue;
+                }
+            }
+        }
+        if let Some(found) = find_focused(a11y, app.clone(), pid, 0).await {
+            return Some(found);
+        }
+        if active_pid == Some(pid) {
+            fallback = find_text(a11y, app, pid, 0).await;
+        }
+    }
+    fallback
+}
+
+async fn find_text(
+    a11y: &AccessibilityConnection,
+    object: ObjectRefOwned,
+    pid: u32,
+    depth: usize,
+) -> Option<Target> {
+    if depth > 18 {
+        return None;
+    }
+    let node = accessible(a11y, &object).await.ok()?;
+    if let Ok(role) = node.get_role().await {
+        if matches!(
+            role,
+            atspi::Role::Text | atspi::Role::Entry | atspi::Role::PasswordText | atspi::Role::DocumentText
+        ) {
+            let name = object.name_as_str().unwrap_or("").to_string();
+            let path = object.path_as_str().to_string();
+            return Some(Target {
+                id: format!("{name}{path}"),
+                pid,
+                object: Some(object),
+            });
+        }
+    }
+    let children = node.get_children().await.unwrap_or_default();
+    for child in children.into_iter().take(80) {
+        if let Some(found) = Box::pin(find_text(a11y, child, pid, depth + 1)).await {
             return Some(found);
         }
     }
@@ -445,15 +590,6 @@ async fn insert_atspi(
     };
     let dest = proxy.inner().destination().to_owned();
     let path = proxy.inner().path().to_owned();
-    let Ok(editable) = EditableTextProxy::builder(a11y.connection())
-        .destination(dest.clone())
-        .and_then(|b| b.path(path.clone()))
-        .map_err(|_| ())
-        .and_then(|_| Ok(()))
-    else {
-        return false;
-    };
-    let _ = editable;
     let Ok(builder) = EditableTextProxy::builder(a11y.connection()).destination(dest.clone()) else {
         return false;
     };
@@ -463,21 +599,53 @@ async fn insert_atspi(
     let Ok(editable) = builder.build().await else {
         return false;
     };
-    let caret = if let Ok(builder) = TextProxy::builder(a11y.connection()).destination(dest) {
-        if let Ok(builder) = builder.path(path) {
-            if let Ok(text_proxy) = builder.build().await {
-                text_proxy.caret_offset().await.unwrap_or(0)
-            } else {
-                0
-            }
-        } else {
-            0
-        }
+    let text_proxy = TextProxy::builder(a11y.connection())
+        .destination(dest)
+        .ok()
+        .and_then(|builder| builder.path(path).ok());
+    let text_proxy = match text_proxy {
+        Some(builder) => builder.build().await.ok(),
+        None => None,
+    };
+    let before = if let Some(proxy) = text_proxy.as_ref() {
+        let count = proxy.character_count().await.unwrap_or(0);
+        proxy.get_text(0, count).await.unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let caret = if let Some(proxy) = text_proxy.as_ref() {
+        proxy.caret_offset().await.unwrap_or(0)
     } else {
         0
     };
-    let length = text.chars().count() as i32;
-    editable.insert_text(caret, text, length).await.unwrap_or(false)
+    // AT-SPI insert length is the UTF-8 byte length. A character count reports
+    // success for Arabic and writes nothing.
+    let length = text.len() as i32;
+    if !editable.insert_text(caret, text, length).await.unwrap_or(false) {
+        return false;
+    }
+    let Some(proxy) = text_proxy.as_ref() else {
+        return true;
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let count = proxy.character_count().await.unwrap_or(0);
+    let after = proxy.get_text(0, count).await.unwrap_or_default();
+    after.contains(text) || after != before
+}
+
+async fn read_target_text(
+    a11y: Option<&AccessibilityConnection>,
+    target: Option<&Target>,
+) -> Option<String> {
+    let a11y = a11y?;
+    let object = target?.object.as_ref()?;
+    let proxy = accessible(a11y, object).await.ok()?;
+    let dest = proxy.inner().destination().to_owned();
+    let path = proxy.inner().path().to_owned();
+    let builder = TextProxy::builder(a11y.connection()).destination(dest).ok()?;
+    let text_proxy = builder.path(path).ok()?.build().await.ok()?;
+    let count = text_proxy.character_count().await.unwrap_or(0);
+    text_proxy.get_text(0, count).await.ok()
 }
 
 async fn delete_atspi(

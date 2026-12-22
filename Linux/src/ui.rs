@@ -194,7 +194,7 @@ pub struct TranscripticoApp {
 }
 
 impl eframe::App for TranscripticoApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.app.tick();
         ctx.request_repaint_after(std::time::Duration::from_millis(30));
         if self.app.quit {
@@ -203,6 +203,7 @@ impl eframe::App for TranscripticoApp {
         let overlay_visible = self.app.overlay.mode != OverlayMode::Hidden;
         let settings_or_history = self.app.settings_open || self.app.history_open;
         let visible = overlay_visible || settings_or_history;
+        crate::x11win::apply_focus_policy(frame, overlay_visible && !settings_or_history);
         if visible {
             if !self.window_shown {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -278,6 +279,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let candidates = [
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansHebrew-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf",
@@ -389,9 +391,7 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         let body = display_text(&app.overlay);
-        let rtl = body
-            .chars()
-            .any(|c| ('\u{0590}'..='\u{08FF}').contains(&c));
+        let rtl = crate::rtl::contains_rtl(&body);
         let muted = app.overlay.transcript.trim().is_empty();
         let text_color = if muted { theme.muted } else { theme.text };
         let max_h = if expanded { 132.0 } else { 72.0 };
@@ -399,25 +399,14 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
             .max_height(max_h)
             .stick_to_bottom(app.stick_bottom)
             .show(ui, |ui| {
-                ui.with_layout(
-                    if rtl {
-                        egui::Layout::right_to_left(egui::Align::TOP)
-                    } else {
-                        egui::Layout::left_to_right(egui::Align::TOP)
-                    },
-                    |ui| {
-                        let response = ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&body)
-                                    .color(text_color)
-                                    .font(FontId::proportional(15.0)),
-                            )
-                            .sense(Sense::click_and_drag())
-                            .wrap(),
-                        );
-                        handle_text_select(app, &response, &body);
-                    },
+                let response = crate::rtl::show(
+                    ui,
+                    &body,
+                    FontId::proportional(15.0),
+                    text_color,
+                    Sense::click_and_drag(),
                 );
+                handle_text_select(app, &response, &body, rtl);
             });
 
         if let Some(progress) = app.overlay.progress {
@@ -469,10 +458,13 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
         {
             app.copy_overlay();
         }
+        if app.dictating && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.send(UiCmd::Cancel);
+        }
     });
 }
 
-fn handle_text_select(app: &mut App, response: &egui::Response, body: &str) {
+fn handle_text_select(app: &mut App, response: &egui::Response, body: &str, rtl: bool) {
     if response.double_clicked() {
         app.sel_anchor = Some(0);
         app.sel_caret = Some(body.chars().count());
@@ -489,7 +481,10 @@ fn handle_text_select(app: &mut App, response: &egui::Response, body: &str) {
         let len = body.chars().count();
         if let Some(pos) = response.interact_pointer_pos() {
             let rect = response.rect;
-            let t = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+            let mut t = ((pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+            if rtl {
+                t = 1.0 - t;
+            }
             app.sel_caret = Some((t * len as f32).round() as usize);
         }
     }
@@ -682,12 +677,18 @@ fn draw_history(ui: &mut egui::Ui, app: &mut App) {
                                 FontId::proportional(12.0),
                                 time,
                             );
-                            ui.painter().text(
+                            let preview = ellipsize(entry.text.trim(), 28);
+                            let preview_rect = egui::Rect::from_min_max(
                                 rect.left_top() + Vec2::new(0.0, 18.0),
-                                Align2::LEFT_TOP,
-                                ellipsize(entry.text.trim(), 28),
+                                rect.right_bottom(),
+                            );
+                            crate::rtl::paint_preview(
+                                ui.painter(),
+                                ui,
+                                &preview,
                                 FontId::proportional(14.0),
                                 text,
+                                preview_rect,
                             );
                             if response.clicked() {
                                 app.history.selected = i;
@@ -698,7 +699,13 @@ fn draw_history(ui: &mut egui::Ui, app: &mut App) {
                     .max_height(380.0)
                     .show(&mut cols[1], |ui| {
                         if let Some(entry) = app.history.entries.get(app.history.selected) {
-                            ui.label(&entry.text);
+                            crate::rtl::show(
+                                ui,
+                                &entry.text,
+                                FontId::proportional(15.0),
+                                theme.text,
+                                Sense::click(),
+                            );
                         }
                     });
             });
