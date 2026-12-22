@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            machine: 0x8664
+          - arch: arm64
+            runner: windows-11-arm
+            machine: 0xAA64
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+
+      - name: Fetch TinyASR
+        shell: pwsh
+        run: |
+          $vendor = "Windows/vendor/tinyasr"
+          if (-not (Test-Path "$vendor/Cargo.toml")) {
+            git clone --filter=blob:none https://github.com/dkaraush/tinyasr.git $vendor
+            git -C $vendor checkout 27a9038d667b49350b529dfcadb45c210f98be75
+          }
+          if (-not (Test-Path "$vendor/Cargo.toml") -or -not (Test-Path "$vendor/src") -or -not (Test-Path "$vendor/include")) {
+            throw "TinyASR sources are missing from $vendor"
+          }
+
+      - name: Select the native Rust toolchain
+        shell: pwsh
+        run: |
+          $hostTriple = if ($env:RUNNER_ARCH -eq "ARM64") {
+            "aarch64-pc-windows-msvc"
+          } else {
+            "x86_64-pc-windows-msvc"
+          }
+          rustup toolchain install "stable-$hostTriple" --profile minimal
+          rustup default "stable-$hostTriple"
+          rustc -vV
+          $reported = (rustc -vV | Select-String "^host: ").ToString()
+          if ($reported -ne "host: $hostTriple") {
+            throw "Rust host is $reported, expected host: $hostTriple"
+          }
+
+      - name: Build the release executable
+        working-directory: Windows
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Stage the release file
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "Release tags must look like v0.1.0, got $tag"
+          }
+          $version = $tag.Substring(1)
+          $exe = "Windows/target/release/tiny-dictation.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Missing $exe"
+          }
+
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $pe + 4)
+          $expected = [Convert]::ToUInt16($env:EXPECTED_MACHINE, 16)
+          if ($machine -ne $expected) {
+            throw "$exe has PE machine 0x$($machine.ToString('X4')), expected $($env:EXPECTED_MACHINE) for $env:ARCH"
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $asset = "dist/transcriptico-$version-windows-$($env:ARCH).exe"
+          Copy-Item $exe $asset
+          Write-Host "Staged $asset ($($bytes.Length) bytes, PE machine 0x$($machine.ToString('X4')))"
+
+      - name: Upload the release file
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/transcriptico-*-windows-${{ matrix.arch }}.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the Windows builds
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          x64="dist/transcriptico-${version}-windows-x64.exe"
+          arm64="dist/transcriptico-${version}-windows-arm64.exe"
+          test -f "$x64"
+          test -f "$arm64"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$x64" "$arm64" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$x64" "$arm64" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --generate-notes
+          fi
