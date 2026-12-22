@@ -369,7 +369,7 @@ unsafe extern "system" fn overlay_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             if let Some(overlay) = overlay_mut(hwnd) {
-                if text_rect(overlay, hwnd).contains(x, y) {
+                if text_rect(overlay, hwnd).contains(x, y) && !hits_control(overlay, hwnd, x, y) {
                     let index = hit_char(overlay, hwnd, x, y);
                     overlay.sel_anchor = Some(index);
                     overlay.sel_caret = Some(index);
@@ -1281,6 +1281,46 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         cancel,
         done,
     }
+}
+
+unsafe fn hits_control(overlay: &Overlay, hwnd: HWND, x: i32, y: i32) -> bool {
+    if !overlay.expanded() {
+        return false;
+    }
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    GetClientRect(hwnd, &mut rc);
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+    let buttons = action_buttons(rc.right, rc.bottom, dpi, overlay.state.mode);
+    if hit(buttons.settings, x, y)
+        || hit(buttons.copy, x, y)
+        || hit(buttons.done, x, y)
+        || hit(buttons.cancel, x, y)
+    {
+        return true;
+    }
+    if overlay.state.mode != OverlayMode::Listening {
+        return false;
+    }
+    let bar = current_bar(overlay, hwnd, dpi);
+    if hit(bar.any, x, y) || bar.more.map(|more| hit(more, x, y)).unwrap_or(false) {
+        return true;
+    }
+    if bar
+        .menu_panel
+        .map(|panel| hit(panel, x, y))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    bar.chips
+        .iter()
+        .chain(bar.menu_items.iter())
+        .any(|(_, chip)| hit(*chip, x, y))
 }
 
 unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
