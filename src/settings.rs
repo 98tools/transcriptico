@@ -2,8 +2,8 @@ use crate::config::Config;
 use crate::models::{self, LANGUAGES};
 use crate::theme::Theme;
 use crate::winutil::{
-    delete_obj, font_regular, font_semibold, hiword, loword, prep_text, screen_size, solid_brush,
-    wide,
+    delete_obj, font_regular, font_semibold, hiword, loword, prep_text, solid_brush, wide,
+    work_area,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -34,6 +34,7 @@ pub const WM_SETTINGS_HISTORY: u32 = windows_sys::Win32::UI::WindowsAndMessaging
 
 struct SettingsState {
     langs: Vec<bool>,
+    order: Vec<usize>,
     auto_stop: bool,
     start_with_windows: bool,
     follow_focus: bool,
@@ -43,6 +44,8 @@ struct SettingsState {
     scroll: i32,
     status: String,
     dragging_slider: bool,
+    dragging_scroll: bool,
+    scroll_grab: i32,
 }
 
 pub struct SettingsWindow;
@@ -73,18 +76,16 @@ impl SettingsWindow {
                 return existing;
             }
             let hinstance = GetModuleHandleW(std::ptr::null());
-            let (sw, sh) = screen_size();
-            let w = 560;
-            let h = 820;
+            let area = work_area();
             let hwnd = CreateWindowExW(
                 0,
                 wide(CLASS).as_ptr(),
                 wide("Tiny Dictation Settings").as_ptr(),
                 WS_OVERLAPPEDWINDOW,
-                (sw - w) / 2,
-                (sh - h) / 2,
-                w,
-                h,
+                area.left + 40,
+                area.top + 40,
+                560,
+                640,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 hinstance,
@@ -93,13 +94,14 @@ impl SettingsWindow {
             let state = Box::new(state_from_config(config));
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(state) as isize);
             let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-            let scaled_w = (560.0 * dpi) as i32;
-            let scaled_h = (820.0 * dpi) as i32;
+            let margin = (16.0 * dpi) as i32;
+            let scaled_w = ((560.0 * dpi) as i32).min(area.right - area.left - margin);
+            let scaled_h = ((820.0 * dpi) as i32).min(area.bottom - area.top - margin);
             windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
-                (sw - scaled_w) / 2,
-                (sh - scaled_h) / 2,
+                area.left + ((area.right - area.left) - scaled_w) / 2,
+                area.top + ((area.bottom - area.top) - scaled_h) / 2,
                 scaled_w,
                 scaled_h,
                 windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
@@ -179,15 +181,17 @@ impl SettingsWindow {
 }
 
 fn state_from_config(config: &Config) -> SettingsState {
-    let langs = LANGUAGES
+    let langs: Vec<bool> = LANGUAGES
         .iter()
         .map(|(code, _, pack)| {
             config.preferred_languages.iter().any(|c| c == code)
                 || (config.preferred_languages.is_empty() && models::pack_ready(pack))
         })
         .collect();
+    let order = language_order(&langs);
     SettingsState {
         langs,
+        order,
         auto_stop: config.auto_stop,
         start_with_windows: config.start_with_windows,
         follow_focus: config.follow_focus,
@@ -197,7 +201,15 @@ fn state_from_config(config: &Config) -> SettingsState {
         scroll: 0,
         status: "Save to keep these languages, silence timeout, and history.".into(),
         dragging_slider: false,
+        dragging_scroll: false,
+        scroll_grab: 0,
     }
+}
+
+fn language_order(langs: &[bool]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..LANGUAGES.len()).collect();
+    order.sort_by_key(|&index| (!langs.get(index).copied().unwrap_or(false), index));
+    order
 }
 
 unsafe fn fill_from_config(hwnd: HWND, config: &Config) {
@@ -246,7 +258,9 @@ fn layout(w: i32, h: i32, dpi: f32) -> Layout {
     let pad = (20.0 * dpi) as i32;
     let row_h = (30.0 * dpi) as i32;
     let list_top = (78.0 * dpi) as i32;
-    let list_bottom = list_top + row_h * 8;
+    let reserved_below = (380.0 * dpi) as i32;
+    let rows = ((h - list_top - reserved_below) / row_h).clamp(4, 8);
+    let list_bottom = list_top + row_h * rows;
     Layout {
         list: RECT {
             left: pad,
@@ -333,7 +347,9 @@ unsafe extern "system" fn settings_proc(
         WM_LBUTTONDOWN => {
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
-            if slider_hit(hwnd, x, y) {
+            if begin_scroll_drag(hwnd, x, y) {
+                SetCapture(hwnd);
+            } else if slider_hit(hwnd, x, y) {
                 if let Some(state) = state_mut(hwnd) {
                     state.dragging_slider = true;
                 }
@@ -343,10 +359,15 @@ unsafe extern "system" fn settings_proc(
             0
         }
         WM_MOUSEMOVE => {
-            if state_mut(hwnd)
+            let dragging_scroll = state_mut(hwnd)
+                .map(|s| s.dragging_scroll)
+                .unwrap_or(false);
+            let dragging_slider = state_mut(hwnd)
                 .map(|s| s.dragging_slider)
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            if dragging_scroll {
+                drag_scroll_to(hwnd, hiword(lparam as u32));
+            } else if dragging_slider {
                 set_slider_from_x(hwnd, loword(lparam as u32));
             }
             0
@@ -355,8 +376,9 @@ unsafe extern "system" fn settings_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             if let Some(state) = state_mut(hwnd) {
-                if state.dragging_slider {
+                if state.dragging_slider || state.dragging_scroll {
                     state.dragging_slider = false;
+                    state.dragging_scroll = false;
                     ReleaseCapture();
                     InvalidateRect(hwnd, std::ptr::null(), 0);
                     return 0;
@@ -504,14 +526,18 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     delete_obj(panel);
 
     if let Some(state) = state {
+        if state.order.len() != LANGUAGES.len() {
+            state.order = language_order(&state.langs);
+        }
         let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
-        let max_scroll = (LANGUAGES.len() as i32 - visible).max(0);
+        let max_scroll = (state.order.len() as i32 - visible).max(0);
         state.scroll = state.scroll.clamp(0, max_scroll);
+        let text_right = lay.list.right - (18.0 * dpi) as i32;
         for row in 0..visible {
-            let index = (state.scroll + row) as usize;
-            if index >= LANGUAGES.len() {
+            let order_index = (state.scroll + row) as usize;
+            let Some(&index) = state.order.get(order_index) else {
                 break;
-            }
+            };
             let (code, name, pack) = LANGUAGES[index];
             let top = lay.list.top + row * lay.row_h;
             let checked = state.langs.get(index).copied().unwrap_or(false);
@@ -532,7 +558,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
             let mut name_rc = RECT {
                 left: lay.list.left + (36.0 * dpi) as i32,
                 top,
-                right: lay.list.right - (150.0 * dpi) as i32,
+                right: text_right - (150.0 * dpi) as i32,
                 bottom: top + lay.row_h,
             };
             let name_w = wide(&format!("{name}  ·  {code}"));
@@ -553,9 +579,9 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
                 },
             );
             let mut status_rc = RECT {
-                left: lay.list.right - (140.0 * dpi) as i32,
+                left: text_right - (140.0 * dpi) as i32,
                 top,
-                right: lay.list.right - (12.0 * dpi) as i32,
+                right: text_right - (8.0 * dpi) as i32,
                 bottom: top + lay.row_h,
             };
             let status = wide(if models::pack_ready(pack) {
@@ -571,6 +597,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
         }
+        draw_lang_scrollbar(hdc, lay.list, state.scroll, visible, state.order.len() as i32, theme, dpi);
 
         draw_pill(hdc, lay.download, "Download checked", theme.bg_elev, theme.text, body_font);
         draw_option(
@@ -675,13 +702,29 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
 }
 
 unsafe fn draw_check(hdc: HDC, rc: RECT, checked: bool, enabled: bool, theme: Theme) {
-    let brush = solid_brush(if checked && enabled {
+    let border = solid_brush(if checked && enabled {
+        theme.accent
+    } else if enabled {
+        theme.text
+    } else {
+        theme.muted
+    });
+    FillRect(hdc, &rc, border);
+    delete_obj(border);
+    let inset = 2;
+    let inner = RECT {
+        left: rc.left + inset,
+        top: rc.top + inset,
+        right: rc.right - inset,
+        bottom: rc.bottom - inset,
+    };
+    let fill = solid_brush(if checked && enabled {
         theme.accent
     } else {
-        theme.bg
+        theme.bg_elev
     });
-    FillRect(hdc, &rc, brush);
-    delete_obj(brush);
+    FillRect(hdc, &inner, fill);
+    delete_obj(fill);
     if checked && enabled {
         SelectObject(hdc, font_regular(12));
         prep_text(hdc, theme.accent_text);
@@ -695,6 +738,54 @@ unsafe fn draw_check(hdc: HDC, rc: RECT, checked: bool, enabled: bool, theme: Th
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
     }
+}
+
+unsafe fn draw_lang_scrollbar(
+    hdc: HDC,
+    list: RECT,
+    scroll: i32,
+    visible: i32,
+    total: i32,
+    theme: Theme,
+    dpi: f32,
+) {
+    let (track, thumb) = scrollbar_rects(list, scroll, visible, total, dpi);
+    let track_brush = solid_brush(theme.bg);
+    FillRect(hdc, &track, track_brush);
+    delete_obj(track_brush);
+    let thumb_brush = solid_brush(theme.muted);
+    FillRect(hdc, &thumb, thumb_brush);
+    delete_obj(thumb_brush);
+}
+
+fn scrollbar_rects(list: RECT, scroll: i32, visible: i32, total: i32, dpi: f32) -> (RECT, RECT) {
+    let width = (10.0 * dpi) as i32;
+    let track = RECT {
+        left: list.right - width - (4.0 * dpi) as i32,
+        top: list.top + (4.0 * dpi) as i32,
+        right: list.right - (4.0 * dpi) as i32,
+        bottom: list.bottom - (4.0 * dpi) as i32,
+    };
+    let track_h = (track.bottom - track.top).max(1);
+    let max_scroll = (total - visible).max(0);
+    let thumb_h = if total <= visible {
+        track_h
+    } else {
+        ((track_h * visible) / total.max(1)).max((24.0 * dpi) as i32).min(track_h)
+    };
+    let travel = (track_h - thumb_h).max(0);
+    let top = if max_scroll == 0 {
+        track.top
+    } else {
+        track.top + travel * scroll.clamp(0, max_scroll) / max_scroll
+    };
+    let thumb = RECT {
+        left: track.left,
+        top,
+        right: track.right,
+        bottom: top + thumb_h,
+    };
+    (track, thumb)
 }
 
 unsafe fn draw_option(
@@ -808,11 +899,28 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     let Some(state) = state_mut(hwnd) else {
         return;
     };
+    let (track, _) = scrollbar_rects(
+        lay.list,
+        state.scroll,
+        ((lay.list.bottom - lay.list.top) / lay.row_h).max(1),
+        state.order.len() as i32,
+        dpi,
+    );
+    if hit(track, x, y) {
+        return;
+    }
     if hit(lay.list, x, y) {
         let row = (y - lay.list.top) / lay.row_h;
-        let index = (state.scroll + row) as usize;
-        if let Some(flag) = state.langs.get_mut(index) {
-            *flag = !*flag;
+        let order_index = (state.scroll + row) as usize;
+        if let Some(&index) = state.order.get(order_index) {
+            if let Some(flag) = state.langs.get_mut(index) {
+                *flag = !*flag;
+            }
+            let became_checked = state.langs.get(index).copied().unwrap_or(false);
+            state.order = language_order(&state.langs);
+            if became_checked {
+                state.scroll = 0;
+            }
         }
     } else if hit(lay.download, x, y) {
         PostMessageW(parent, WM_SETTINGS_DOWNLOAD, hwnd as usize, 0);
@@ -879,6 +987,70 @@ unsafe fn max_lang_scroll(hwnd: HWND) -> i32 {
     let lay = layout(rc.right, rc.bottom, dpi);
     let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
     (LANGUAGES.len() as i32 - visible).max(0)
+}
+
+unsafe fn begin_scroll_drag(hwnd: HWND, x: i32, y: i32) -> bool {
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    GetClientRect(hwnd, &mut rc);
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+    let lay = layout(rc.right, rc.bottom, dpi);
+    let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
+    let Some(state) = state_mut(hwnd) else {
+        return false;
+    };
+    let (track, thumb) = scrollbar_rects(
+        lay.list,
+        state.scroll,
+        visible,
+        state.order.len() as i32,
+        dpi,
+    );
+    if !hit(track, x, y) {
+        return false;
+    }
+    if hit(thumb, x, y) {
+        state.dragging_scroll = true;
+        state.scroll_grab = y - thumb.top;
+    } else {
+        let max_scroll = (state.order.len() as i32 - visible).max(0);
+        let step = if y < thumb.top { -visible } else { visible };
+        state.scroll = (state.scroll + step).clamp(0, max_scroll);
+        InvalidateRect(hwnd, std::ptr::null(), 0);
+    }
+    true
+}
+
+unsafe fn drag_scroll_to(hwnd: HWND, y: i32) {
+    let mut rc = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    GetClientRect(hwnd, &mut rc);
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+    let lay = layout(rc.right, rc.bottom, dpi);
+    let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
+    let Some(state) = state_mut(hwnd) else {
+        return;
+    };
+    let (track, thumb) = scrollbar_rects(
+        lay.list,
+        state.scroll,
+        visible,
+        state.order.len() as i32,
+        dpi,
+    );
+    let travel = (track.bottom - track.top - (thumb.bottom - thumb.top)).max(1);
+    let max_scroll = (state.order.len() as i32 - visible).max(0);
+    let top = (y - state.scroll_grab - track.top).clamp(0, travel);
+    state.scroll = (top * max_scroll + travel / 2) / travel;
+    InvalidateRect(hwnd, std::ptr::null(), 0);
 }
 
 fn hit(rc: RECT, x: i32, y: i32) -> bool {

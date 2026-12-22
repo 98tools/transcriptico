@@ -782,7 +782,14 @@ fn save_settings(app: &mut App, hwnd: HWND) {
             let _ = app.cmd_tx.send(EngineCmd::Prepare);
         }
     } else {
-        SettingsWindow::set_status(hwnd, "Saved. Downloading missing language packs…");
+        SettingsWindow::set_status(
+            hwnd,
+            &format!(
+                "Saved. Downloading {} new language pack{}…",
+                missing.len(),
+                if missing.len() == 1 { "" } else { "s" }
+            ),
+        );
         let _ = app.cmd_tx.send(EngineCmd::DownloadPacks(missing));
     }
 }

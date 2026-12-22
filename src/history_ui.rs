@@ -378,12 +378,21 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
                 delete_obj(sel);
             }
             let fg = if index == state.selected {
-                theme.accent_text
+                if theme.dark {
+                    crate::winutil::rgb(8, 24, 36)
+                } else {
+                    theme.accent_text
+                }
             } else {
                 theme.text
             };
+            let time_fg = if index == state.selected {
+                fg
+            } else {
+                theme.muted
+            };
             SelectObject(hdc, small_font);
-            prep_text(hdc, fg);
+            prep_text(hdc, time_fg);
             let mut when = RECT {
                 left: lay.list.left + (10.0 * dpi) as i32,
                 top: top + (4.0 * dpi) as i32,

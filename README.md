@@ -20,8 +20,8 @@ Recognition and language detection run **on-device** with:
 
 Open **Settings** from the tray icon, or hover the popup and click the settings button, to:
 
-- check the languages you speak, for example Arabic, English, and Turkish
-- download only those language packs
+- check the languages you speak, for example Arabic, English, and Turkish. Selected languages stay at the top of the list, and the list has a scrollbar
+- save to download any newly selected language packs automatically
 - set how many seconds of silence to wait before dictation stops (1–60)
 - turn on **Type only new speech into each text box I click**
 - choose **Return to the original text box when typing**
