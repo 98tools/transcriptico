@@ -1,5 +1,5 @@
-/target
-/models
+**/target/
+**/models/
 *.wav
 *.pdb
 .DS_Store

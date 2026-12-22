@@ -1,67 +1,7 @@
 # Tiny Dictation
 
-Native Windows speech-to-text that works in any app. Press a hotkey, speak, and the recognized text is typed into the focused window.
+On-device speech-to-text, kept as one folder per platform.
 
-Recognition and language detection run **on-device** with:
+- [`Windows/`](Windows/) — Windows desktop app
 
-- [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) language packs
-- [`tinylid.bin.gz`](https://huggingface.co/TelegramMessenger/TinyASR/blob/main/models/tinylid.bin.gz) for spoken language identification
-- Silero VAD and `tinypar` for speech detection and paragraphing
-
-## Use
-
-1. Start `tiny-dictation.exe`. It lives in the system tray.
-2. Click into any text field (Notepad, browser, Word, chat, …).
-3. Press **Ctrl+Shift+Space**.
-4. Speak. The popup sits above the taskbar and shows the live text. Finished sentences are typed into the app.
-5. Hover the popup to show language buttons, **Copy**, **Done**, **Cancel**, **Settings**, and **History**. Drag across the text to select it, then click **Copy** or press **Ctrl+C**. If the text is taller than the popup, scroll with the mouse wheel.
-6. If the detected language is wrong, hover the popup and click the right language. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button detects any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
-7. Pause, hover and click **Done**, or press the hotkey again to finish. **Esc** cancels.
-
-Open **Settings** from the tray icon, or hover the popup and click the settings button, to:
-
-- check the languages you speak, for example Arabic, English, and Turkish. When Settings opens, languages that are already selected are at the top, with a line between them and the rest. Checking or unchecking a language does not move it until Settings is opened again. The list has a scrollbar
-- save to download any newly selected language packs automatically
-- set how many seconds of silence to wait before dictation stops (1–60)
-- turn on **Type only new speech into each text box I click**
-- choose **Return to the original text box when typing**
-- turn on **Save dictation history**
-
-Both of those typing options are off by default. With neither chosen, dictation keeps one continuous transcript and writes the whole sentence. If you click another text box, that box also receives the whole sentence so far, then the rest of the dictation continues there.
-
-**Type only new speech into each text box I click** changes that: each box gets only the speech after you click it, and earlier boxes keep what was already typed.
-
-**Return to the original text box when typing** applies only while the follow-the-text-box option is off. Turn it on if you want dictation to pull focus back to the first text box whenever it types.
-
-**Save dictation history** is off until you turn it on and save Settings. When it is on, Done, a silence stop, Esc, and Cancel keep the dictation text instead of dropping it. Open **History** from the tray, from Settings, or by hovering the popup and clicking the history button. From there you can copy a saved dictation or insert it into the last text box. History is stored in `%LOCALAPPDATA%\TinyDictation\history.json`.
-
-Language detection starts limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly. The globe button on the dictation popup lifts that limit for the current session when you click it.
-
-On first launch the app downloads the shared models plus the packs for your preferred languages. English is the default until you change Settings.
-
-## Build
-
-This project needs the Rust MSVC toolchain and Visual Studio C++ Build Tools.
-
-```powershell
-# If vendor/tinyasr is missing:
-git clone --depth 1 --filter=blob:none --sparse https://github.com/dkaraush/tinyasr.git vendor/tinyasr
-git -C vendor/tinyasr sparse-checkout set src include
-
-scripts\build-arm64.bat --release
-.\target\release\tiny-dictation.exe
-```
-
-Useful commands:
-
-```powershell
-.\target\release\tiny-dictation.exe --download-models
-.\target\release\tiny-dictation.exe --download-models --all
-.\target\release\tiny-dictation.exe --transcribe sample.wav --lang auto
-```
-
-Models are stored in `%LOCALAPPDATA%\TinyDictation\models`.
-
-## License
-
-TinyASR, tinylid, and the model files are **GPL-3.0-or-later**. This application links that library and is distributed under the same license. See `LICENSE`.
+Android, iOS, Linux, Mac, and Web builds will sit beside `Windows/` when they are added.
