@@ -217,9 +217,208 @@ jobs:
           path: dist/transcriptico-*-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
+  build-android:
+    name: Android
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Mobile/package-lock.json
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Select the Android SDK
+        run: |
+          if [ -z "${ANDROID_HOME:-}" ] || [ ! -d "$ANDROID_HOME" ]; then
+            echo "ANDROID_HOME is missing on this runner" >&2
+            exit 1
+          fi
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          sdkmanager=""
+          for candidate in \
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "$ANDROID_HOME/cmdline-tools/bin/sdkmanager" \
+            "$ANDROID_HOME/tools/bin/sdkmanager"
+          do
+            if [ -x "$candidate" ]; then
+              sdkmanager="$candidate"
+              break
+            fi
+          done
+          if [ -n "$sdkmanager" ]; then
+            yes | "$sdkmanager" --licenses >/dev/null || true
+          fi
+          if [ -d "$ANDROID_HOME/platforms/android-37.0" ] && [ ! -e "$ANDROID_HOME/platforms/android-37" ]; then
+            sudo ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
+          if [ ! -d "$ANDROID_HOME/ndk" ]; then
+            echo "Android NDK is missing from $ANDROID_HOME" >&2
+            exit 1
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/ndk"
+
+      - name: Select the Android Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android x86_64-linux-android
+          rustc -vV
+
+      - name: Install the mobile packages
+        working-directory: Mobile
+        run: npm ci
+
+      - name: Build the Android engine
+        working-directory: Mobile
+        run: scripts/build-android-engine.sh
+
+      - name: Build the release APK
+        working-directory: Mobile
+        run: |
+          npx expo prebuild --platform android --non-interactive
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Stage the release file
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tags must look like v0.1.0, got $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          apk="Mobile/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "Missing $apk" >&2
+            exit 1
+          fi
+
+          listing="$(unzip -l "$apk")"
+          echo "$listing" | grep -F "lib/arm64-v8a/libtranscriptico_engine.so"
+          echo "$listing" | grep -F "lib/x86_64/libtranscriptico_engine.so"
+          if ! echo "$listing" | grep -Eq 'assets/.*\.bundle$|assets/index\.android\.bundle'; then
+            echo "$apk is missing the JavaScript bundle" >&2
+            exit 1
+          fi
+
+          build_tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$build_tools/apksigner" verify --print-certs "$apk"
+
+          mkdir -p dist
+          asset="dist/transcriptico-${version}-android.apk"
+          cp "$apk" "$asset"
+          echo "Staged $asset ($(stat -c%s "$asset") bytes)"
+
+      - name: Upload the release file
+        uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/transcriptico-*-android.apk
+          if-no-files-found: error
+
+  build-ios:
+    name: iOS
+    runs-on: macos-26
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: Mobile/package-lock.json
+
+      - name: Select the iOS Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          rustc -vV
+          xcodebuild -version
+
+      - name: Install the mobile packages
+        working-directory: Mobile
+        run: npm ci
+
+      - name: Build the iOS engine
+        working-directory: Mobile
+        run: scripts/build-ios-engine.sh
+
+      - name: Build the release app
+        working-directory: Mobile
+        run: |
+          npx expo prebuild --platform ios --non-interactive
+          test -f modules/transcriptico/ios/libtranscriptico_engine.a
+          test -f ios/transcriptico.xcworkspace/contents.xcworkspacedata
+          xcodebuild \
+            -workspace ios/transcriptico.xcworkspace \
+            -scheme transcriptico \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Stage the release file
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tags must look like v0.1.0, got $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          app="Mobile/ios/build/Build/Products/Release-iphoneos/transcriptico.app"
+          keyboard="$app/PlugIns/transcripticoKeyboard.appex"
+          if [ ! -d "$app" ]; then
+            echo "Missing $app" >&2
+            exit 1
+          fi
+          if [ ! -d "$keyboard" ]; then
+            echo "Missing $keyboard" >&2
+            exit 1
+          fi
+          if [ ! -x "$app/transcriptico" ]; then
+            echo "Missing $app/transcriptico" >&2
+            exit 1
+          fi
+
+          mkdir -p dist
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/Payload"
+          cp -R "$app" "$stage/Payload/"
+          asset="dist/transcriptico-${version}-ios.ipa"
+          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/$asset" Payload)
+          echo "Staged $asset ($(stat -f%z "$asset") bytes)"
+
+      - name: Upload the release file
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: dist/transcriptico-*-ios.ipa
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-android, build-ios]
     runs-on: ubuntu-latest
     steps:
       - name: Download the builds
@@ -238,11 +437,15 @@ jobs:
           windows_arm64="dist/transcriptico-${version}-windows-arm64.exe"
           linux_x64="dist/transcriptico-${version}-linux-x64.tar.gz"
           linux_arm64="dist/transcriptico-${version}-linux-arm64.tar.gz"
+          android="dist/transcriptico-${version}-android.apk"
+          ios="dist/transcriptico-${version}-ios.ipa"
           test -f "$windows_x64"
           test -f "$windows_arm64"
           test -f "$linux_x64"
           test -f "$linux_arm64"
-          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64")
+          test -f "$android"
+          test -f "$ios"
+          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64" "$android" "$ios")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
@@ -251,3 +454,4 @@ jobs:
               --title "$TAG" \
               --generate-notes
           fi
+
