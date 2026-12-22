@@ -17,6 +17,7 @@ pub const ID_STARTUP: u16 = 1004;
 pub const ID_QUIT: u16 = 1005;
 pub const ID_SETTINGS: u16 = 1006;
 pub const ID_FOLLOW: u16 = 1007;
+pub const ID_HISTORY: u16 = 1008;
 
 pub struct Tray {
     hwnd: HWND,
@@ -64,6 +65,7 @@ impl Tray {
             let menu = CreatePopupMenu();
             append(menu, ID_DICTATE, "Dictate    Ctrl+Shift+Space", false);
             append(menu, ID_SETTINGS, "Settings…", false);
+            append(menu, ID_HISTORY, "History…", false);
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             let label = format!("Languages: {languages}");
             append_disabled(menu, &label);

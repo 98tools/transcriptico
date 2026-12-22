@@ -3,6 +3,8 @@
 mod audio;
 mod config;
 mod engine;
+mod history;
+mod history_ui;
 mod inject;
 mod models;
 mod overlay;
@@ -15,11 +17,12 @@ mod winutil;
 use crate::audio::start_capture;
 use crate::config::Config;
 use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
+use crate::history_ui::{HistoryWindow, WM_HISTORY_COPY, WM_HISTORY_INSERT};
 use crate::overlay::{bind_app, Overlay, OverlayMode};
-use crate::settings::{SettingsWindow, WM_SETTINGS_DOWNLOAD, WM_SETTINGS_SAVE};
+use crate::settings::{SettingsWindow, WM_SETTINGS_DOWNLOAD, WM_SETTINGS_HISTORY, WM_SETTINGS_SAVE};
 use crate::tray::{
-    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_QUIT, ID_SETTINGS, ID_STARTUP,
-    WM_TRAY,
+    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_HISTORY, ID_QUIT, ID_SETTINGS,
+    ID_STARTUP, WM_TRAY,
 };
 use crate::winutil::wide;
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -49,6 +52,7 @@ pub const WM_OVERLAY_ANY: u32 = WM_APP + 9;
 pub const WM_OVERLAY_MENU: u32 = WM_APP + 10;
 pub const WM_OVERLAY_SCROLL: u32 = WM_APP + 11;
 pub const WM_OVERLAY_SETTINGS: u32 = WM_APP + 12;
+pub const WM_OVERLAY_HISTORY: u32 = WM_APP + 15;
 pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const HOTKEY_DICTATE: i32 = 1;
@@ -76,6 +80,8 @@ pub struct App {
     pending_insert: String,
     session_text: String,
     settings_hwnd: HWND,
+    history_hwnd: HWND,
+    history_target: HWND,
 }
 
 fn main() {
@@ -151,6 +157,7 @@ fn run_gui() {
         let hinstance = GetModuleHandleW(std::ptr::null());
         Overlay::register(hinstance);
         SettingsWindow::register();
+        HistoryWindow::register();
         register_hidden(hinstance);
 
         let hwnd = CreateWindowExW(
@@ -198,6 +205,8 @@ fn run_gui() {
             pending_insert: String::new(),
             session_text: String::new(),
             settings_hwnd: std::ptr::null_mut(),
+            history_hwnd: std::ptr::null_mut(),
+            history_target: std::ptr::null_mut(),
         });
         let app_ptr = Box::into_raw(app);
         bind_app(hwnd, app_ptr);
@@ -322,6 +331,18 @@ unsafe extern "system" fn wnd_proc(
             app.settings_hwnd = SettingsWindow::open(app.settings_hwnd, &app.config);
             0
         }
+        WM_OVERLAY_HISTORY => {
+            open_history(app);
+            0
+        }
+        WM_HISTORY_COPY => {
+            copy_history(app, wparam as HWND);
+            0
+        }
+        WM_HISTORY_INSERT => {
+            insert_history(app, wparam as HWND);
+            0
+        }
         WM_TRAY => {
             if lparam as u32 == WM_RBUTTONUP || lparam as u32 == 0x007B {
                 app.tray.popup(
@@ -347,6 +368,10 @@ unsafe extern "system" fn wnd_proc(
             download_checked(app, wparam as HWND);
             0
         }
+        WM_SETTINGS_HISTORY => {
+            open_history(app);
+            0
+        }
         WM_DESTROY => {
             PostQuitMessage(0);
             0
@@ -361,6 +386,7 @@ fn handle_command(app: &mut App, id: u16) {
         ID_SETTINGS => {
             app.settings_hwnd = SettingsWindow::open(app.settings_hwnd, &app.config);
         }
+        ID_HISTORY => open_history(app),
         ID_DOWNLOAD_ALL => {
             app.overlay.state.status = "Downloading all language packs…".into();
             app.overlay.show(OverlayMode::Setup);
@@ -463,6 +489,7 @@ fn follow_focused_box(app: &mut App) {
     app.focus_key = Some(next);
     app.target = next.0;
     if app.follow_focus {
+        remember_history(app, "");
         app.pending_insert.clear();
         app.session_text.clear();
         app.overlay.state.transcript.clear();
@@ -567,6 +594,7 @@ fn finish_dictate(app: &mut App) {
 }
 
 fn cancel_dictate(app: &mut App) {
+    remember_history(app, "");
     app.capture_running.store(false, Ordering::SeqCst);
     app._capture = None;
     app.dictating = false;
@@ -680,14 +708,17 @@ fn pump_events(app: &mut App) {
                     inject::type_text(text.trim());
                     app.session_text = text.trim().to_string();
                 }
+                remember_history(app, text.trim());
                 app.dictating = false;
                 app.overlay.hide();
             }
             EngineEvt::Cancelled => {
+                remember_history(app, "");
                 app.dictating = false;
                 app.overlay.hide();
             }
             EngineEvt::Error(e) => {
+                remember_history(app, "");
                 app.capture_running.store(false, Ordering::SeqCst);
                 app._capture = None;
                 app.dictating = false;
@@ -803,6 +834,75 @@ fn apply_startup(enable: bool) {
         }
         RegCloseKey(hkey);
     }
+}
+
+fn live_transcript(app: &App) -> String {
+    let shown = app.overlay.state.transcript.trim();
+    if !shown.is_empty() {
+        return shown.to_string();
+    }
+    app.session_text.trim().to_string()
+}
+
+fn remember_history(app: &mut App, extra: &str) {
+    if !app.config.save_history || app.overlay.state.mode == OverlayMode::Setup {
+        return;
+    }
+    let extra = extra.trim();
+    let live = live_transcript(app);
+    let text = if extra.len() >= live.len() && !extra.is_empty() {
+        extra
+    } else {
+        live.as_str()
+    };
+    if text.is_empty() {
+        return;
+    }
+    history::push(text);
+    HistoryWindow::reload(app.history_hwnd);
+}
+
+fn open_history(app: &mut App) {
+    if app.dictating {
+        app.history_target = app.target;
+    } else if let Some((foreground, _)) = inject::focused_target() {
+        app.history_target = foreground;
+    } else if !inject::foreground_is_ours() {
+        app.history_target = inject::remember_target();
+    }
+    app.history_hwnd = HistoryWindow::open(app.history_hwnd);
+}
+
+fn copy_history(app: &mut App, hwnd: HWND) {
+    let Some(text) = HistoryWindow::selected_text(hwnd) else {
+        HistoryWindow::set_status(hwnd, "Select a saved dictation first.");
+        return;
+    };
+    if overlay::copy_text(hwnd, &text) {
+        HistoryWindow::set_status(hwnd, "Copied.");
+    } else {
+        HistoryWindow::set_status(hwnd, "Could not copy that text.");
+    }
+    let _ = app;
+}
+
+fn insert_history(app: &mut App, hwnd: HWND) {
+    let Some(text) = HistoryWindow::selected_text(hwnd) else {
+        HistoryWindow::set_status(hwnd, "Select a saved dictation first.");
+        return;
+    };
+    let target = if app.dictating && !app.target.is_null() {
+        app.target
+    } else {
+        app.history_target
+    };
+    if target.is_null() {
+        HistoryWindow::set_status(hwnd, "Click a text box first, then insert.");
+        return;
+    }
+    inject::restore_target(target);
+    inject::type_text(&text);
+    HistoryWindow::set_status(hwnd, "Inserted into the last text box.");
 }
 
 fn attach_console() {

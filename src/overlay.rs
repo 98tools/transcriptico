@@ -714,6 +714,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
 
         let buttons = action_buttons(w, h, dpi, overlay.state.mode);
         draw_icon_button(hdc, buttons.settings, "\u{E713}", theme, icon_font);
+        draw_icon_button(hdc, buttons.history, "\u{E81C}", theme, icon_font);
         draw_button(
             hdc,
             buttons.copy,
@@ -1236,6 +1237,7 @@ unsafe fn draw_any_button(
 
 struct ActionButtons {
     settings: RECT,
+    history: RECT,
     copy: RECT,
     cancel: RECT,
     done: RECT,
@@ -1251,11 +1253,17 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         right: pad + (32.0 * dpi) as i32,
         bottom: top + bh,
     };
-    let copy_w = (64.0 * dpi) as i32;
-    let copy = RECT {
+    let history = RECT {
         left: settings.right + (8.0 * dpi) as i32,
         top,
-        right: settings.right + (8.0 * dpi) as i32 + copy_w,
+        right: settings.right + (8.0 * dpi) as i32 + (32.0 * dpi) as i32,
+        bottom: top + bh,
+    };
+    let copy_w = (64.0 * dpi) as i32;
+    let copy = RECT {
+        left: history.right + (8.0 * dpi) as i32,
+        top,
+        right: history.right + (8.0 * dpi) as i32 + copy_w,
         bottom: top + bh,
     };
     let bw = (68.0 * dpi) as i32;
@@ -1277,6 +1285,7 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
     };
     ActionButtons {
         settings,
+        history,
         copy,
         cancel,
         done,
@@ -1297,6 +1306,7 @@ unsafe fn hits_control(overlay: &Overlay, hwnd: HWND, x: i32, y: i32) -> bool {
     let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
     let buttons = action_buttons(rc.right, rc.bottom, dpi, overlay.state.mode);
     if hit(buttons.settings, x, y)
+        || hit(buttons.history, x, y)
         || hit(buttons.copy, x, y)
         || hit(buttons.done, x, y)
         || hit(buttons.cancel, x, y)
@@ -1344,6 +1354,15 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
         windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
             target,
             crate::WM_OVERLAY_SETTINGS,
+            0,
+            0,
+        );
+        return;
+    }
+    if hit(buttons.history, x, y) {
+        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+            target,
+            crate::WM_OVERLAY_HISTORY,
             0,
             0,
         );
@@ -1417,6 +1436,10 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
 
 fn hit(rc: RECT, x: i32, y: i32) -> bool {
     x >= rc.left && x <= rc.right && y >= rc.top && y <= rc.bottom
+}
+
+pub fn copy_text(hwnd: HWND, text: &str) -> bool {
+    copy_to_clipboard(hwnd, text)
 }
 
 fn copy_to_clipboard(hwnd: HWND, text: &str) -> bool {

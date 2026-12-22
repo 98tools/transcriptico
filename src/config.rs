@@ -29,6 +29,9 @@ pub struct Config {
     /// Ignored while `follow_focus` is on.
     #[serde(default)]
     pub refocus_target: bool,
+    /// Keep each finished or cancelled dictation so it can be copied or inserted later.
+    #[serde(default)]
+    pub save_history: bool,
 }
 
 fn default_language() -> String {
@@ -48,6 +51,7 @@ impl Default for Config {
             start_with_windows: false,
             follow_focus: false,
             refocus_target: false,
+            save_history: false,
         }
     }
 }
