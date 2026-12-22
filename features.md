@@ -2,12 +2,12 @@
 
 This file is the source of truth for transcriptico. Every platform build must match the behavior described here, so the Windows, Android, iOS, Linux, Mac, and Web apps stay the same product.
 
-Windows is the finished reference implementation. The other platforms are future builds. Where a platform cannot use the same control, it must provide the equivalent result. Example: Windows types into the focused text box; a phone build must still deliver the same transcript into the field the user is editing.
+Windows is the finished reference implementation. Linux follows the same product behavior. The other platforms are future builds. Where a platform cannot use the same control, it must provide the equivalent result. Example: Windows types into the focused text box; a phone build must still deliver the same transcript into the field the user is editing.
 
 Status words used below:
 
 - **Present**: implemented in the Windows app and required on every platform.
-- **Future**: not built yet. The separate Android, iOS, Linux, Mac, and Web apps are future work and must implement every Present feature.
+- **Future**: not built yet. The separate Android, iOS, Mac, and Web apps are future work and must implement every Present feature.
 
 ## Product
 
@@ -41,7 +41,7 @@ Language packs are `.tzf.gz` archives. A pack is ready when the unpacked `.tzf` 
 
 `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models`
 
-On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
+On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. On Linux they are stored in `~/.local/share/transcriptico/models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
 
 ## Languages
 
@@ -136,7 +136,7 @@ If no preferred languages are saved, detection may use every language whose pack
 Present.
 
 - The user clicks into a text field, then starts dictation.
-- On Windows the global hotkey is **Ctrl+Shift+Space**. The same hotkey finishes an active dictation. The tray menu can also start or finish dictation. A left click on the tray icon toggles dictation.
+- On Windows the global hotkey is **Ctrl+Shift+Space**. On Linux the global hotkey is **Ctrl+Alt+Space**. The same hotkey finishes an active dictation. The tray menu can also start or finish dictation. A left click on the tray icon toggles dictation.
 - Other platforms must offer an equivalent start and finish action that works while the user is in another app. Desktop platforms should keep a global shortcut. Phone and web builds should keep a clearly reachable dictate control.
 - If models are still being prepared, starting dictation shows a setup popup that says the models are still preparing, and does not start the microphone.
 - While dictation is active, **Esc** cancels it. On Windows, Esc is registered only during dictation.
@@ -257,7 +257,7 @@ Other settings:
 
 Saving requires at least one language. After a successful save, any newly selected language whose pack is missing is downloaded automatically. The status line reports the save, the active languages, and the silence wait, or reports that the missing packs are downloading. Download progress is also shown in Settings.
 
-Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`.
+Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`. On Linux the file is `~/.local/share/transcriptico/config.json`.
 
 Default settings:
 
@@ -292,7 +292,7 @@ Present, and optional.
 - When it is on, the transcript is kept after Done, a silence stop, Esc, Cancel, a move to the next text box in follow mode, or an error.
 - Empty text is not saved. If the newest saved text is identical to the new text, it is not saved again.
 - History keeps the newest 500 dictations. Each entry stores the local time as `YYYY-MM-DD HH:MM` and the full text.
-- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`.
+- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`. On Linux the file is `~/.local/share/transcriptico/history.json`.
 - History opens from the tray, from Settings, or from the History button on the hovered popup.
 - The History window lists saved dictations, newest first, and shows the full text of the selected entry.
 - **Copy** copies the selected entry.
@@ -304,7 +304,7 @@ Present, and optional.
 
 Present.
 
-The Windows tray icon tooltip is `transcriptico  •  Ctrl+Shift+Space`. Right-click opens:
+The tray icon tooltip is `transcriptico  •  Ctrl+Shift+Space` on Windows, and `transcriptico  •  Ctrl+Alt+Space` on Linux. Right-click opens:
 
 - Dictate, with the hotkey shown
 - Settings
@@ -320,7 +320,7 @@ Other platforms must expose the same actions from the platform's normal menu, ev
 
 ## Command line
 
-Present on Windows, and required on desktop platforms that have a command line.
+Present on Windows and Linux, and required on desktop platforms that have a command line.
 
 - `--transcribe file.wav` transcribes a WAV file and prints the text. `--lang auto` or a language code may be passed. The default language is `auto`. The result is also written to `transcriptico-last.txt` in the temporary directory.
 - `--download-models` downloads the shared models and the default pack.
@@ -350,7 +350,6 @@ Separate applications will be developed for:
 
 - Android
 - iOS
-- Linux
 - Mac
 - Web
 

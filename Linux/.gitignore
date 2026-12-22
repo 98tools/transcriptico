@@ -1,0 +1,5 @@
+/target
+/models
+/vendor
+*.wav
+.DS_Store

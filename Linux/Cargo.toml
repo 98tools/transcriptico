@@ -1,0 +1,38 @@
+[package]
+name = "transcriptico"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Native Linux speech-to-text popup using Telegram TinyASR and tinylid"
+repository = "https://github.com/98tools/transcriptico"
+
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }
+cpal = "0.15"
+crossbeam-channel = "0.5"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+native-tls = "0.2"
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+egui = "0.38"
+ksni = { version = "0.3", features = ["blocking"] }
+ashpd = { version = "0.14", features = ["remote_desktop", "screencast", "global_shortcuts"] }
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+atspi = { version = "0.30", features = ["proxies", "connection", "zbus"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+futures-lite = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# tinyasr's kernels use wrapping arithmetic that panics under debug overflow checks.
+[profile.dev.package.tinyasr]
+opt-level = 2
+overflow-checks = false
