@@ -20,17 +20,18 @@ Models are stored in the app document directory under `transcriptico/models`. Se
 
 ## Build
 
-Android needs JDK 17, the Android SDK, and the NDK. iOS needs macOS and Xcode.
+Run these commands from `others/transcriptico`, not from the `98tools` root. Android needs JDK 17, the Android SDK, and the NDK. iOS needs macOS and Xcode.
 
 ```bash
-cd Mobile
+cd others/transcriptico/Mobile
 npm install
-scripts/build-android-engine.sh
-npx expo run:android
+npm run android
 ```
 
+`npm run android` builds the TinyASR engine, then runs the Expo Android app. It uses `JAVA_HOME` and `ANDROID_HOME` when they are set. On this machine those can also be `~/.local/opt/jdk-17` and `~/.local/opt/android-sdk`.
+
 ```bash
-cd Mobile
+cd others/transcriptico/Mobile
 npm install
 scripts/build-ios-engine.sh
 npx expo prebuild --platform ios

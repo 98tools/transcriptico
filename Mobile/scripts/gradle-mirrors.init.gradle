@@ -1,0 +1,34 @@
+def addMirrors(RepositoryHandler handler) {
+    handler.maven {
+        url "http://127.0.0.1:8765/google"
+        allowInsecureProtocol = true
+    }
+    handler.maven {
+        url "http://127.0.0.1:8765/plugins"
+        allowInsecureProtocol = true
+    }
+    handler.mavenCentral()
+}
+
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories {
+        addMirrors(delegate)
+    }
+    try {
+        settings.dependencyResolutionManagement.repositories {
+            addMirrors(delegate)
+        }
+    } catch (Throwable ignored) {
+    }
+}
+
+allprojects {
+    buildscript {
+        repositories {
+            addMirrors(delegate)
+        }
+    }
+    repositories {
+        addMirrors(delegate)
+    }
+}

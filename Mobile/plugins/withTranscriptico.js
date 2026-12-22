@@ -1,9 +1,23 @@
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const {
+  withDangerousMod,
   withGradleProperties,
   withInfoPlist,
   withEntitlementsPlist,
   AndroidConfig,
 } = require("expo/config-plugins");
+
+function androidSdkDir() {
+  const candidates = [
+    process.env.ANDROID_HOME,
+    process.env.ANDROID_SDK_ROOT,
+    path.join(os.homedir(), ".local/opt/android-sdk"),
+    path.join(os.homedir(), "Android/Sdk"),
+  ];
+  return candidates.find((dir) => dir && fs.existsSync(dir));
+}
 
 function setGradleProperty(properties, key, value) {
   const existing = properties.find((item) => item.type === "property" && item.key === key);
@@ -39,6 +53,16 @@ function withTranscriptico(config) {
     setGradleProperty(mod.modResults, "reactNativeArchitectures", "arm64-v8a,x86_64");
     return mod;
   });
+  config = withDangerousMod(config, [
+    "android",
+    async (mod) => {
+      const sdk = androidSdkDir();
+      if (sdk) {
+        fs.writeFileSync(path.join(mod.modRequest.platformProjectRoot, "local.properties"), `sdk.dir=${sdk}\n`);
+      }
+      return mod;
+    },
+  ]);
   return config;
 }
 

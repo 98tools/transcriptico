@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=android-env.sh
+source "$root/scripts/android-env.sh"
 "$root/scripts/fetch-tinyasr.sh"
 ndk="${ANDROID_NDK_HOME:-${ANDROID_HOME:-$HOME/.local/opt/android-sdk}/ndk/27.1.12297006}"
 if [ ! -d "$ndk" ]; then
