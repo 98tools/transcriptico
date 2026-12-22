@@ -22,6 +22,7 @@ pub enum EngineCmd {
     DownloadPack(String),
     DownloadPacks(Vec<String>),
     DownloadAll,
+    SetLanguage(String),
     Shutdown,
 }
 
@@ -38,6 +39,7 @@ pub enum EngineEvt {
     Partial(String),
     Commit(String),
     Language { code: String, name: String },
+    ReplaceAll { text: String },
     Finished { text: String },
     Cancelled,
     Error(String),
@@ -234,6 +236,38 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     let _ = evt_tx.send(EngineEvt::Ready);
                 }
             }
+            EngineCmd::SetLanguage(lang) => {
+                if !listening {
+                    continue;
+                }
+                let lang = models::normalize_lang(&lang);
+                if pack_for_lang(&lang).is_none() {
+                    continue;
+                }
+                if session_ready && session_lang == lang {
+                    continue;
+                }
+                let _ = evt_tx.send(EngineEvt::Status(format!(
+                    "Switching to {}…",
+                    language_name(&lang)
+                )));
+                if let Err(e) = restart_in_language(
+                    &mut engine,
+                    &mut live,
+                    &mut session_lang,
+                    &mut session_ready,
+                    &mut committed,
+                    &mut partial,
+                    &buffer,
+                    &lang,
+                    &evt_tx,
+                ) {
+                    listening = false;
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                    continue;
+                }
+                let _ = evt_tx.send(EngineEvt::Status("Listening…".into()));
+            }
             EngineCmd::Start {
                 preferred,
                 auto_stop: stop,
@@ -391,6 +425,64 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 partial.clear();
                 let _ = evt_tx.send(EngineEvt::Cancelled);
             }
+        }
+    }
+}
+
+fn restart_in_language(
+    engine: &mut Engine,
+    live: &mut Option<Live>,
+    session_lang: &mut String,
+    session_ready: &mut bool,
+    committed: &mut String,
+    partial: &mut String,
+    buffer: &[f32],
+    lang: &str,
+    evt: &Sender<EngineEvt>,
+) -> Result<(), String> {
+    ensure_lang_session(engine, lang, evt)?;
+    *live = None;
+    committed.clear();
+    partial.clear();
+    let mut session = Live::start(engine, lang)?;
+    if !buffer.is_empty() {
+        apply_events_quiet(session.push(buffer), committed, partial);
+    }
+    *live = Some(session);
+    *session_lang = lang.to_string();
+    *session_ready = true;
+    emit_lang(evt, lang);
+    let _ = evt.send(EngineEvt::ReplaceAll {
+        text: committed.clone(),
+    });
+    let shown = if partial.trim().is_empty() {
+        committed.clone()
+    } else {
+        partial.clone()
+    };
+    let _ = evt.send(EngineEvt::Partial(shown));
+    Ok(())
+}
+
+fn apply_events_quiet(events: Vec<Event>, committed: &mut String, partial: &mut String) {
+    for e in events {
+        match e {
+            Event::Commit(words) => {
+                let piece = join_words(&words);
+                append_text(committed, &piece);
+                partial.clear();
+            }
+            Event::Replace(words) => {
+                *committed = join_words(&words);
+                partial.clear();
+            }
+            Event::Partial { open, tail } => {
+                let mut live = committed.clone();
+                append_text(&mut live, &join_words(&open));
+                append_text(&mut live, &join_words(&tail));
+                *partial = live;
+            }
+            Event::Language(_) | Event::Eou { .. } => {}
         }
     }
 }

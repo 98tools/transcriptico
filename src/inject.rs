@@ -3,7 +3,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-    VIRTUAL_KEY, VK_RETURN,
+    VIRTUAL_KEY, VK_BACK, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsWindow, SetForegroundWindow,
@@ -18,6 +18,13 @@ pub fn restore_target(hwnd: HWND) {
         if !hwnd.is_null() && IsWindow(hwnd) != 0 {
             let _ = SetForegroundWindow(hwnd);
         }
+    }
+}
+
+pub fn delete_inserted(text: &str) {
+    let n = text.chars().filter(|c| *c != '\r').count();
+    for _ in 0..n {
+        send_vk(VK_BACK);
     }
 }
 

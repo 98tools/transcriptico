@@ -43,6 +43,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 pub const WM_ENGINE: u32 = WM_APP + 2;
 pub const WM_OVERLAY_DONE: u32 = WM_APP + 4;
 pub const WM_OVERLAY_CANCEL: u32 = WM_APP + 5;
+pub const WM_OVERLAY_LANG: u32 = WM_APP + 8;
 pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const HOTKEY_DICTATE: i32 = 1;
@@ -286,6 +287,10 @@ unsafe extern "system" fn wnd_proc(
             cancel_dictate(app);
             0
         }
+        WM_OVERLAY_LANG => {
+            change_language(app, wparam);
+            0
+        }
         WM_TRAY => {
             if lparam as u32 == WM_RBUTTONUP || lparam as u32 == 0x007B {
                 app.tray.popup(
@@ -367,6 +372,8 @@ fn start_dictate(app: &mut App) {
     app.overlay.state.status = "Listening…".into();
     app.overlay.state.transcript.clear();
     app.overlay.state.language = app.config.preferred_label();
+    app.overlay.state.language_code.clear();
+    app.overlay.state.languages = dictation_languages(&app.config);
     app.overlay.state.progress = None;
     app.overlay.show(OverlayMode::Listening);
     unsafe {
@@ -392,6 +399,38 @@ fn start_dictate(app: &mut App) {
         auto_stop: app.config.auto_stop,
         silence_seconds: app.config.silence_seconds,
     });
+}
+
+fn dictation_languages(config: &Config) -> Vec<(String, String)> {
+    let codes = if config.preferred_languages.is_empty() {
+        models::downloaded_languages()
+    } else {
+        config.preferred_languages.clone()
+    };
+    codes
+        .into_iter()
+        .map(|code| {
+            let name = models::language_name(&code);
+            (code, name)
+        })
+        .collect()
+}
+
+fn change_language(app: &mut App, index: usize) {
+    if !app.dictating {
+        return;
+    }
+    let Some((code, name)) = app.overlay.state.languages.get(index).cloned() else {
+        return;
+    };
+    if app.overlay.state.language_code == code {
+        return;
+    }
+    app.overlay.state.language = name;
+    app.overlay.state.language_code = code.clone();
+    app.overlay.state.status = "Switching language…".into();
+    app.overlay.refresh();
+    let _ = app.cmd_tx.send(EngineCmd::SetLanguage(code));
 }
 
 fn finish_dictate(app: &mut App) {
@@ -482,8 +521,18 @@ fn pump_events(app: &mut App) {
                     app.last_commit_len = app.pending_insert.len();
                 }
             }
-            EngineEvt::Language { name, .. } => {
+            EngineEvt::ReplaceAll { text } => {
+                inject::restore_target(app.target);
+                inject::delete_inserted(&app.pending_insert);
+                if !text.is_empty() {
+                    inject::type_text(&text);
+                }
+                app.pending_insert = text;
+                app.last_commit_len = app.pending_insert.len();
+            }
+            EngineEvt::Language { code, name } => {
                 app.overlay.state.language = name;
+                app.overlay.state.language_code = code;
                 app.overlay.refresh();
             }
             EngineEvt::Finished { text } => {

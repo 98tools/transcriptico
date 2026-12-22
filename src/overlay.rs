@@ -37,6 +37,8 @@ pub struct OverlayState {
     pub mode: OverlayMode,
     pub status: String,
     pub language: String,
+    pub language_code: String,
+    pub languages: Vec<(String, String)>,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -91,6 +93,8 @@ impl Overlay {
                 mode: OverlayMode::Hidden,
                 status: "Ready".into(),
                 language: "Auto".into(),
+                language_code: String::new(),
+                languages: Vec::new(),
                 transcript: String::new(),
                 level: 0.0,
                 progress: None,
@@ -125,8 +129,12 @@ impl Overlay {
     fn layout(&self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32;
         let scale = dpi / 96.0;
-        let w = (500.0 * scale) as i32;
-        let h = (188.0 * scale) as i32;
+        let w = (520.0 * scale) as i32;
+        let h = if self.state.mode == OverlayMode::Listening {
+            (228.0 * scale) as i32
+        } else {
+            (188.0 * scale) as i32
+        };
         let (sw, sh) = screen_size();
         let x = (sw - w) / 2;
         let y = sh - h - (72.0 * scale) as i32;
@@ -251,6 +259,8 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         .map(|s| s.status.as_str())
         .unwrap_or("Tiny Dictation");
     let language = state.map(|s| s.language.as_str()).unwrap_or("Auto");
+    let language_code = state.map(|s| s.language_code.as_str()).unwrap_or("");
+    let languages = state.map(|s| s.languages.as_slice()).unwrap_or(&[]);
     let transcript = state.map(|s| s.transcript.as_str()).unwrap_or("");
     let level = state.map(|s| s.level).unwrap_or(0.0);
     let mode = state.map(|s| s.mode).unwrap_or(OverlayMode::Listening);
@@ -310,20 +320,67 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
     );
 
+    let chips_top = pad + (32.0 * dpi) as i32;
+    if mode == OverlayMode::Listening && !languages.is_empty() {
+        SelectObject(hdc, small_font);
+        prep_text(hdc, theme.muted);
+        let mut label_rc = RECT {
+            left: pad,
+            top: chips_top,
+            right: pad + (78.0 * dpi) as i32,
+            bottom: chips_top + (26.0 * dpi) as i32,
+        };
+        let label = wide("Language");
+        DrawTextW(
+            hdc,
+            label.as_ptr(),
+            -1,
+            &mut label_rc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        for (i, rc) in language_chip_rects(w, dpi, languages.len()) {
+            let selected = languages
+                .get(i)
+                .map(|(code, _)| code == language_code)
+                .unwrap_or(false);
+            let name = languages
+                .get(i)
+                .map(|(_, name)| name.as_str())
+                .unwrap_or("");
+            draw_button(
+                hdc,
+                rc,
+                name,
+                if selected { theme.accent } else { theme.bg_elev },
+                if selected {
+                    theme.accent_text
+                } else {
+                    theme.text
+                },
+                small_font,
+            );
+        }
+    }
+
     SelectObject(hdc, body_font);
     prep_text(hdc, theme.text);
     let body = if transcript.is_empty() {
         match mode {
             OverlayMode::Setup => "Downloading TinyASR models for on-device dictation…",
             OverlayMode::Error => status,
-            _ => "Speak now. Text is typed into the focused app.",
+            _ => "Speak now. Click a language if detection is wrong.",
         }
     } else {
         transcript
     };
+    let body_top = if mode == OverlayMode::Listening {
+        chips_top + (34.0 * dpi) as i32
+    } else {
+        pad + (36.0 * dpi) as i32
+    };
     let mut body_rc = RECT {
         left: pad,
-        top: pad + (36.0 * dpi) as i32,
+        top: body_top,
         right: w - pad,
         bottom: h - (52.0 * dpi) as i32,
     };
@@ -363,7 +420,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let hint = match mode {
         OverlayMode::Setup => "First launch downloads models from Hugging Face",
         OverlayMode::Error => "Click Close, or press Esc",
-        _ => "Ctrl+Shift+Space  Done     Esc  Cancel     Click Done to insert",
+        _ => "Click a language to correct it     Esc  Cancel",
     };
     let mut hint_rc = RECT {
         left: pad,
@@ -426,6 +483,38 @@ unsafe fn draw_button(
     );
 }
 
+pub fn language_chip_rects(w: i32, dpi: f32, count: usize) -> Vec<(usize, RECT)> {
+    let pad = (18.0 * dpi) as i32;
+    let top = pad + (32.0 * dpi) as i32;
+    let bh = (26.0 * dpi) as i32;
+    let gap = (6.0 * dpi) as i32;
+    let mut left = pad + (78.0 * dpi) as i32;
+    let mut out = Vec::new();
+    let n = count.min(6);
+    if n == 0 {
+        return out;
+    }
+    let avail = (w - pad - left).max(1);
+    let bw = ((avail - gap * (n as i32 - 1)) / n as i32).clamp((54.0 * dpi) as i32, (110.0 * dpi) as i32);
+    for i in 0..n {
+        let right = (left + bw).min(w - pad);
+        out.push((
+            i,
+            RECT {
+                left,
+                top,
+                right,
+                bottom: top + bh,
+            },
+        ));
+        left = right + gap;
+        if left >= w - pad {
+            break;
+        }
+    }
+    out
+}
+
 pub fn button_rect(w: i32, h: i32, dpi: f32, done: bool) -> RECT {
     let pad = (18.0 * dpi) as i32;
     let bw = (68.0 * dpi) as i32;
@@ -467,13 +556,31 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     };
     if hit(done, x, y) {
         windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(target, crate::WM_OVERLAY_DONE, 0, 0);
-    } else if hit(cancel, x, y) {
+        return;
+    }
+    if hit(cancel, x, y) {
         windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
             target,
             crate::WM_OVERLAY_CANCEL,
             0,
             0,
         );
+        return;
+    }
+    if let Some(overlay) = overlay_from_main(hwnd) {
+        if overlay.state.mode == OverlayMode::Listening {
+            for (i, rc) in language_chip_rects(rc.right, dpi, overlay.state.languages.len()) {
+                if hit(rc, x, y) {
+                    windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        target,
+                        crate::WM_OVERLAY_LANG,
+                        i,
+                        0,
+                    );
+                    return;
+                }
+            }
+        }
     }
 }
 
