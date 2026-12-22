@@ -1,0 +1,43 @@
+[package]
+name = "tiny-dictation"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Native Windows speech-to-text popup using Telegram TinyASR and tinylid"
+repository = "https://huggingface.co/TelegramMessenger/TinyASR"
+
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }
+cpal = "0.15"
+crossbeam-channel = "0.5"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# tinyasr's ARM kernels use wrapping arithmetic that panics under debug overflow checks.
+[profile.dev.package.tinyasr]
+opt-level = 2
+overflow-checks = false

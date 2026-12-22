@@ -1,0 +1,118 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+fn default_silence() -> f32 {
+    3.0
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Config {
+    /// Kept so older config files still load. Prefer `preferred_languages`.
+    #[serde(default = "default_language")]
+    pub language: String,
+    /// Languages the detector may choose from. Empty means every downloaded language.
+    /// One language pins dictation to that language. Several restrict auto-detect.
+    #[serde(default)]
+    pub preferred_languages: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_stop: bool,
+    /// Seconds of silence after speech before dictation finishes.
+    #[serde(default = "default_silence")]
+    pub silence_seconds: f32,
+    #[serde(default)]
+    pub start_with_windows: bool,
+}
+
+fn default_language() -> String {
+    "auto".into()
+}
+fn default_true() -> bool {
+    true
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            language: "auto".into(),
+            preferred_languages: vec!["en".into()],
+            auto_stop: true,
+            silence_seconds: 3.0,
+            start_with_windows: false,
+        }
+    }
+}
+
+impl Config {
+    pub fn load() -> Self {
+        let path = config_path();
+        let mut cfg: Self = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        cfg.normalize();
+        cfg
+    }
+
+    pub fn save(&self) {
+        let path = config_path();
+        if let Some(dir) = path.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+
+    pub fn normalize(&mut self) {
+        self.silence_seconds = self.silence_seconds.clamp(1.0, 60.0);
+        self.preferred_languages = self
+            .preferred_languages
+            .iter()
+            .map(|c| crate::models::normalize_lang(c))
+            .filter(|c| crate::models::pack_for_lang(c).is_some())
+            .collect();
+        self.preferred_languages.sort();
+        self.preferred_languages.dedup();
+        if self.preferred_languages.is_empty() && self.language != "auto" {
+            let lang = crate::models::normalize_lang(&self.language);
+            if crate::models::pack_for_lang(&lang).is_some() {
+                self.preferred_languages.push(lang);
+            }
+        }
+        self.language = if self.preferred_languages.len() == 1 {
+            self.preferred_languages[0].clone()
+        } else {
+            "auto".into()
+        };
+    }
+
+    pub fn preferred_label(&self) -> String {
+        if self.preferred_languages.is_empty() {
+            "Auto · all downloaded".into()
+        } else if self.preferred_languages.len() == 1 {
+            crate::models::language_name(&self.preferred_languages[0])
+        } else {
+            self.preferred_languages
+                .iter()
+                .map(|c| c.to_uppercase())
+                .collect::<Vec<_>>()
+                .join(" · ")
+        }
+    }
+}
+
+pub fn app_data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("TinyDictation")
+}
+
+pub fn models_dir() -> PathBuf {
+    app_data_dir().join("models")
+}
+
+fn config_path() -> PathBuf {
+    app_data_dir().join("config.json")
+}

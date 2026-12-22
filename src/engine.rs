@@ -1,0 +1,564 @@
+use crate::models::{
+    self, default_pack_for_ui, language_name, pack_for_lang, pack_path, pack_ready, para_path,
+    tinylid_path, vad_path,
+};
+use crossbeam_channel::{Receiver, Sender};
+use std::fs;
+use std::time::Instant;
+use tinyasr::lid::{Mode, Model as LidModel};
+use tinyasr::{Event, Models, Options, Session, Word};
+
+#[derive(Debug)]
+pub enum EngineCmd {
+    Prepare,
+    Start { language: String, auto_stop: bool },
+    Audio(Vec<f32>),
+    Stop,
+    Cancel,
+    DownloadPack(String),
+    DownloadAll,
+    Shutdown,
+}
+
+#[derive(Clone, Debug)]
+pub enum EngineEvt {
+    Status(String),
+    Download {
+        label: String,
+        got: u64,
+        total: Option<u64>,
+    },
+    Ready,
+    Level(f32),
+    Partial(String),
+    Commit(String),
+    Language { code: String, name: String },
+    Finished { text: String },
+    Cancelled,
+    Error(String),
+}
+
+pub fn spawn(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
+    std::thread::Builder::new()
+        .name("tiny-engine".into())
+        .spawn(move || engine_loop(cmd_rx, evt_tx))
+        .expect("engine thread");
+}
+
+struct Engine {
+    lid: Option<LidModel>,
+    pack: Option<String>,
+    models: Option<Box<Models>>,
+    threads: usize,
+}
+
+impl Engine {
+    fn new() -> Self {
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(1, 4))
+            .unwrap_or(2);
+        Self {
+            lid: None,
+            pack: None,
+            models: None,
+            threads,
+        }
+    }
+
+    fn load_shared(&mut self, evt: &Sender<EngineEvt>) -> Result<(), String> {
+        if self.lid.is_some() {
+            return Ok(());
+        }
+        let _ = evt.send(EngineEvt::Status("Loading language detector…".into()));
+        let mut lid = LidModel::from_file(tinylid_path()).map_err(|e| e.to_string())?;
+        let vad = fs::read(vad_path()).map_err(|e| format!("vad: {e}"))?;
+        lid.set_vad(&vad).map_err(|e| e.to_string())?;
+        lid.set_threads(self.threads);
+        self.lid = Some(lid);
+        Ok(())
+    }
+
+    fn load_pack(&mut self, pack: &str, evt: &Sender<EngineEvt>) -> Result<(), String> {
+        if self.pack.as_deref() == Some(pack) && self.models.is_some() {
+            return Ok(());
+        }
+        if !pack_ready(pack) {
+            return Err(format!("Language pack {pack} is not downloaded"));
+        }
+        let _ = evt.send(EngineEvt::Status(format!("Loading {pack} model…")));
+        // load_file streams tensors into owned storage, so Models does not borrow the file bytes.
+        let mut models =
+            Models::load_file(pack_path(pack), vad_path()).map_err(|e| e.to_string())?;
+        let _ = models.set_para_file(Some(para_path().as_path()));
+        models.set_threads(self.threads);
+        self.models = Some(Box::new(models));
+        self.pack = Some(pack.to_string());
+        Ok(())
+    }
+
+    fn detect_language(&self, audio: &[f32]) -> Option<(String, f32)> {
+        let lid = self.lid.as_ref()?;
+        let speech = lid.speech(audio).unwrap_or_else(|| audio.to_vec());
+        if speech.len() < 16_000 / 4 {
+            return None;
+        }
+        let probs = lid.predict_parallel(&speech, Mode::Fast);
+        let top = lid.top(&probs, 3);
+        let (code, _) = top.first().copied()?;
+        if code == "other" || code == "nospeech" {
+            return top.get(1).map(|(c, p)| (c.to_string(), *p));
+        }
+        Some((code.to_string(), top[0].1))
+    }
+}
+
+/// Session borrows Models. Both live in this holder; Models is boxed and never moved after the
+/// session is created, so the transmuted lifetime stays valid until Drop.
+struct Live {
+    models: Box<Models>,
+    session: Session<'static>,
+}
+
+impl Live {
+    fn start(engine: &Engine, lang: &str) -> Result<Self, String> {
+        let pack = engine
+            .pack
+            .clone()
+            .ok_or_else(|| "no pack loaded".to_string())?;
+        let mut models =
+            Models::load_file(pack_path(&pack), vad_path()).map_err(|e| e.to_string())?;
+        let _ = models.set_para_file(Some(para_path().as_path()));
+        models.set_threads(engine.threads);
+        let models = Box::new(models);
+        let asr_lang = pick_model_lang(&models, lang);
+        let mut opt = Options::default();
+        opt.start_lang = asr_lang.clone();
+        opt.beam = 4;
+        let session = {
+            let models_ref: &'static Models = unsafe { &*(&*models as *const Models) };
+            if asr_lang.is_empty() {
+                Session::new(models_ref, &[], opt)
+            } else {
+                Session::new(models_ref, &[asr_lang.as_str()], opt)
+            }
+        };
+        Ok(Self { models, session })
+    }
+
+    fn push(&mut self, pcm: &[f32]) -> Vec<Event> {
+        self.session.push(pcm)
+    }
+
+    fn finish(&mut self) -> Vec<Event> {
+        self.session.finish()
+    }
+}
+
+fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
+    let mut engine = Engine::new();
+    let mut session_lang = String::from("auto");
+    let mut auto_stop = true;
+    let mut listening = false;
+    let mut buffer: Vec<f32> = Vec::new();
+    let mut session_ready = false;
+    let mut committed = String::new();
+    let mut partial = String::new();
+    let mut speech_seen = false;
+    let mut last_voice = Instant::now();
+    let mut started = Instant::now();
+    let mut live: Option<Live> = None;
+
+    while let Ok(cmd) = cmd_rx.recv() {
+        match cmd {
+            EngineCmd::Shutdown => break,
+            EngineCmd::Prepare => {
+                if let Err(e) = prepare_models(&mut engine, &evt_tx) {
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                }
+            }
+            EngineCmd::DownloadPack(pack) => {
+                if let Err(e) = download_pack(&pack, &evt_tx) {
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                } else {
+                    let _ = evt_tx.send(EngineEvt::Ready);
+                }
+            }
+            EngineCmd::DownloadAll => {
+                if let Err(e) = download_all(&evt_tx) {
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                } else {
+                    let _ = evt_tx.send(EngineEvt::Ready);
+                }
+            }
+            EngineCmd::Start {
+                language,
+                auto_stop: stop,
+            } => {
+                listening = true;
+                session_ready = false;
+                session_lang = language;
+                auto_stop = stop;
+                buffer.clear();
+                committed.clear();
+                partial.clear();
+                speech_seen = false;
+                last_voice = Instant::now();
+                started = Instant::now();
+                live = None;
+                if let Err(e) = engine.load_shared(&evt_tx) {
+                    listening = false;
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                    continue;
+                }
+                if session_lang != "auto" {
+                    if let Err(e) = ensure_lang_session(&mut engine, &session_lang, &evt_tx) {
+                        listening = false;
+                        let _ = evt_tx.send(EngineEvt::Error(e));
+                        continue;
+                    }
+                    match Live::start(&engine, &session_lang) {
+                        Ok(session) => {
+                            live = Some(session);
+                            session_ready = true;
+                            emit_lang(&evt_tx, &session_lang);
+                            let _ = evt_tx.send(EngineEvt::Status("Listening…".into()));
+                        }
+                        Err(e) => {
+                            listening = false;
+                            let _ = evt_tx.send(EngineEvt::Error(e));
+                        }
+                    }
+                } else {
+                    let _ = evt_tx.send(EngineEvt::Status("Listening… detecting language".into()));
+                }
+            }
+            EngineCmd::Audio(chunk) => {
+                if !listening {
+                    continue;
+                }
+                let level = rms(&chunk);
+                let _ = evt_tx.send(EngineEvt::Level(level));
+                if level > 0.015 {
+                    speech_seen = true;
+                    last_voice = Instant::now();
+                }
+                buffer.extend_from_slice(&chunk);
+
+                if !session_ready && session_lang == "auto" {
+                    let enough = buffer.len() >= 16_000 && speech_seen;
+                    let timeout = started.elapsed().as_secs_f32() > 3.5 && buffer.len() > 8_000;
+                    if enough || timeout {
+                        let detected = engine
+                            .detect_language(&buffer)
+                            .map(|(c, _)| models::normalize_lang(&c))
+                            .filter(|c| pack_for_lang(c).is_some())
+                            .unwrap_or_else(|| "en".into());
+                        session_lang = detected;
+                        emit_lang(&evt_tx, &session_lang);
+                        if let Err(e) = ensure_lang_session(&mut engine, &session_lang, &evt_tx) {
+                            listening = false;
+                            let _ = evt_tx.send(EngineEvt::Error(e));
+                            continue;
+                        }
+                        match Live::start(&engine, &session_lang) {
+                            Ok(mut session) => {
+                                apply_events(
+                                    session.push(&buffer),
+                                    &mut committed,
+                                    &mut partial,
+                                    &evt_tx,
+                                );
+                                live = Some(session);
+                                session_ready = true;
+                                let _ = evt_tx.send(EngineEvt::Status("Listening…".into()));
+                            }
+                            Err(e) => {
+                                listening = false;
+                                let _ = evt_tx.send(EngineEvt::Error(e));
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if let Some(session) = live.as_mut() {
+                    apply_events(session.push(&chunk), &mut committed, &mut partial, &evt_tx);
+                }
+
+                if auto_stop
+                    && speech_seen
+                    && session_ready
+                    && last_voice.elapsed().as_secs_f32() > 1.8
+                    && started.elapsed().as_secs_f32() > 1.2
+                {
+                    finish_live(
+                        &mut listening,
+                        &mut live,
+                        &mut committed,
+                        &mut partial,
+                        &evt_tx,
+                    );
+                }
+            }
+            EngineCmd::Stop => {
+                if listening {
+                    if !session_ready && !buffer.is_empty() {
+                        session_lang = engine
+                            .detect_language(&buffer)
+                            .map(|(c, _)| models::normalize_lang(&c))
+                            .filter(|c| pack_for_lang(c).is_some())
+                            .unwrap_or_else(|| "en".into());
+                        emit_lang(&evt_tx, &session_lang);
+                        if ensure_lang_session(&mut engine, &session_lang, &evt_tx).is_ok() {
+                            if let Ok(mut session) = Live::start(&engine, &session_lang) {
+                                apply_events(
+                                    session.push(&buffer),
+                                    &mut committed,
+                                    &mut partial,
+                                    &evt_tx,
+                                );
+                                live = Some(session);
+                            }
+                        }
+                    }
+                    finish_live(
+                        &mut listening,
+                        &mut live,
+                        &mut committed,
+                        &mut partial,
+                        &evt_tx,
+                    );
+                }
+            }
+            EngineCmd::Cancel => {
+                listening = false;
+                live = None;
+                buffer.clear();
+                committed.clear();
+                partial.clear();
+                let _ = evt_tx.send(EngineEvt::Cancelled);
+            }
+        }
+    }
+}
+
+fn ensure_lang_session(
+    engine: &mut Engine,
+    lang: &str,
+    evt: &Sender<EngineEvt>,
+) -> Result<(), String> {
+    let pack = pack_for_lang(lang).ok_or_else(|| format!("No TinyASR pack for language {lang}"))?;
+    if !pack_ready(pack) {
+        let _ = evt.send(EngineEvt::Status(format!(
+            "Downloading {} pack…",
+            language_name(lang)
+        )));
+        download_pack(pack, evt)?;
+    }
+    engine.load_pack(pack, evt)
+}
+
+fn pick_model_lang(models: &Models, lang: &str) -> String {
+    let want = models::normalize_lang(lang);
+    let langs = models.langs();
+    if let Some(found) = langs.iter().find(|c| models::normalize_lang(c) == want) {
+        return (*found).to_string();
+    }
+    if let Some(found) = langs.iter().find(|c| c.eq_ignore_ascii_case(lang)) {
+        return (*found).to_string();
+    }
+    langs.first().copied().unwrap_or("en").to_string()
+}
+
+fn apply_events(
+    events: Vec<Event>,
+    committed: &mut String,
+    partial: &mut String,
+    evt: &Sender<EngineEvt>,
+) {
+    for e in events {
+        match e {
+            Event::Commit(words) => {
+                let piece = join_words(&words);
+                append_text(committed, &piece);
+                partial.clear();
+                let _ = evt.send(EngineEvt::Commit(piece));
+                let _ = evt.send(EngineEvt::Partial(committed.clone()));
+            }
+            Event::Replace(words) => {
+                *committed = join_words(&words);
+                partial.clear();
+                let _ = evt.send(EngineEvt::Partial(committed.clone()));
+            }
+            Event::Partial { open, tail } => {
+                let mut live = committed.clone();
+                append_text(&mut live, &join_words(&open));
+                append_text(&mut live, &join_words(&tail));
+                *partial = live.clone();
+                let _ = evt.send(EngineEvt::Partial(live));
+            }
+            Event::Language(code) => emit_lang(evt, &code),
+            Event::Eou { .. } => {}
+        }
+    }
+}
+
+fn finish_live(
+    listening: &mut bool,
+    live: &mut Option<Live>,
+    committed: &mut String,
+    partial: &mut String,
+    evt: &Sender<EngineEvt>,
+) {
+    *listening = false;
+    if let Some(session) = live.as_mut() {
+        apply_events(session.finish(), committed, partial, evt);
+    }
+    *live = None;
+    let text = if committed.trim().is_empty() {
+        partial.clone()
+    } else {
+        committed.clone()
+    };
+    let _ = evt.send(EngineEvt::Finished { text });
+}
+
+fn emit_lang(evt: &Sender<EngineEvt>, code: &str) {
+    let _ = evt.send(EngineEvt::Language {
+        code: models::normalize_lang(code),
+        name: language_name(code),
+    });
+}
+
+fn join_words(words: &[Word]) -> String {
+    let mut out = String::new();
+    for w in words {
+        if w.text == "\n" || w.text == "\n\n" {
+            out.push_str(&w.text);
+            continue;
+        }
+        if !out.is_empty() && !w.join && !out.ends_with('\n') && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        out.push_str(&w.text);
+    }
+    out
+}
+
+fn append_text(dst: &mut String, piece: &str) {
+    if piece.is_empty() {
+        return;
+    }
+    if dst.is_empty() || piece.starts_with('\n') || dst.ends_with('\n') || dst.ends_with(' ') {
+        dst.push_str(piece);
+    } else {
+        dst.push(' ');
+        dst.push_str(piece);
+    }
+}
+
+fn rms(x: &[f32]) -> f32 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    let s: f32 = x.iter().map(|v| v * v).sum();
+    (s / x.len() as f32).sqrt()
+}
+
+fn prepare_models(engine: &mut Engine, evt: &Sender<EngineEvt>) -> Result<(), String> {
+    for file in models::missing_shared() {
+        let _ = evt.send(EngineEvt::Status(format!("Downloading {file}…")));
+        models::download_and_unpack(file, |got, total| {
+            let _ = evt.send(EngineEvt::Download {
+                label: file.to_string(),
+                got,
+                total,
+            });
+        })?;
+    }
+    let pack = default_pack_for_ui();
+    if !pack_ready(pack) {
+        download_pack(pack, evt)?;
+    }
+    engine.load_shared(evt)?;
+    engine.load_pack(pack, evt)?;
+    let _ = evt.send(EngineEvt::Status("Ready".into()));
+    let _ = evt.send(EngineEvt::Ready);
+    Ok(())
+}
+
+fn download_pack(pack: &str, evt: &Sender<EngineEvt>) -> Result<(), String> {
+    let name = format!("{pack}.tzf.gz");
+    let _ = evt.send(EngineEvt::Status(format!("Downloading {name}…")));
+    models::download_and_unpack(&name, |got, total| {
+        let _ = evt.send(EngineEvt::Download {
+            label: name.clone(),
+            got,
+            total,
+        });
+    })?;
+    Ok(())
+}
+
+fn download_all(evt: &Sender<EngineEvt>) -> Result<(), String> {
+    for file in models::SHARED_FILES {
+        if !models::models_dir()
+            .join(models::unpacked_name(file))
+            .is_file()
+        {
+            models::download_and_unpack(file, |got, total| {
+                let _ = evt.send(EngineEvt::Download {
+                    label: file.to_string(),
+                    got,
+                    total,
+                });
+            })?;
+        }
+    }
+    for pack in models::PACKS {
+        if !pack_ready(pack) {
+            download_pack(pack, evt)?;
+        }
+    }
+    let _ = evt.send(EngineEvt::Status("All language packs downloaded".into()));
+    Ok(())
+}
+
+pub fn transcribe_file(path: &std::path::Path, language: &str) -> Result<String, String> {
+    let pcm = crate::wav::load_wav_16k_mono(path)?;
+    let mut engine = Engine::new();
+    let dummy = crossbeam_channel::unbounded().0;
+    prepare_models(&mut engine, &dummy)?;
+    let lang = if language == "auto" {
+        engine
+            .detect_language(&pcm)
+            .map(|(c, _)| models::normalize_lang(&c))
+            .unwrap_or_else(|| "en".into())
+    } else {
+        models::normalize_lang(language)
+    };
+    ensure_lang_session(&mut engine, &lang, &dummy)?;
+    let models = engine.models.as_ref().ok_or("models not loaded")?;
+    let asr_lang = pick_model_lang(models, &lang);
+    let mut opt = Options::default();
+    opt.start_lang = asr_lang.clone();
+    let mut session = Session::new(models, &[asr_lang.as_str()], opt);
+    let mut text = String::new();
+    for chunk in pcm.chunks(1600) {
+        for e in session.push(chunk) {
+            match e {
+                Event::Commit(words) => append_text(&mut text, &join_words(&words)),
+                Event::Replace(words) => text = join_words(&words),
+                _ => {}
+            }
+        }
+    }
+    for e in session.finish() {
+        match e {
+            Event::Commit(words) => append_text(&mut text, &join_words(&words)),
+            Event::Replace(words) => text = join_words(&words),
+            _ => {}
+        }
+    }
+    Ok(text)
+}

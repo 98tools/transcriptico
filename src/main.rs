@@ -1,0 +1,573 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod audio;
+mod config;
+mod engine;
+mod inject;
+mod models;
+mod overlay;
+mod theme;
+mod tray;
+mod wav;
+mod winutil;
+
+use crate::audio::start_capture;
+use crate::config::Config;
+use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
+use crate::models::LANGUAGES;
+use crate::overlay::{bind_app, Overlay, OverlayMode};
+use crate::tray::{
+    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_LANG_AUTO, ID_LANG_BASE, ID_QUIT, ID_STARTUP,
+    WM_TRAY,
+};
+use crate::winutil::wide;
+use crossbeam_channel::{unbounded, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_ESCAPE, VK_SPACE,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
+    PostQuitMessage, RegisterClassW, SetTimer, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+    CW_USEDEFAULT, IDC_ARROW, MSG, WM_APP, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_RBUTTONUP,
+    WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+};
+
+pub const WM_ENGINE: u32 = WM_APP + 2;
+pub const WM_OVERLAY_DONE: u32 = WM_APP + 4;
+pub const WM_OVERLAY_CANCEL: u32 = WM_APP + 5;
+pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
+
+const HOTKEY_DICTATE: i32 = 1;
+const HOTKEY_ESC: i32 = 2;
+const TIMER_PUMP: usize = 1;
+const CLASS: &str = "TinyDictationHidden";
+
+pub struct App {
+    pub overlay: Overlay,
+    tray: Tray,
+    config: Config,
+    cmd_tx: Sender<EngineCmd>,
+    evt_rx: Receiver<EngineEvt>,
+    audio_tx: Sender<Vec<f32>>,
+    audio_rx: Receiver<Vec<f32>>,
+    capture_running: Arc<AtomicBool>,
+    _capture: Option<audio::Capture>,
+    target: HWND,
+    dictating: bool,
+    ready: bool,
+    last_commit_len: usize,
+    pending_insert: String,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--transcribe") {
+        attach_console();
+        let path = args
+            .iter()
+            .position(|a| a == "--transcribe")
+            .and_then(|i| args.get(i + 1))
+            .cloned();
+        let lang = args
+            .iter()
+            .position(|a| a == "--lang")
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .unwrap_or_else(|| "auto".into());
+        match path {
+            Some(p) => match engine::transcribe_file(std::path::Path::new(&p), &lang) {
+                Ok(text) => {
+                    let log = std::env::temp_dir().join("tiny-dictation-last.txt");
+                    let _ = std::fs::write(&log, &text);
+                    println!("{text}");
+                }
+                Err(e) => {
+                    let log = std::env::temp_dir().join("tiny-dictation-last.txt");
+                    let _ = std::fs::write(&log, format!("error: {e}"));
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            },
+            None => {
+                eprintln!("usage: tiny-dictation --transcribe file.wav [--lang auto|en|...]");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
+    if args.iter().any(|a| a == "--download-models") {
+        attach_console();
+        download_cli(args.iter().any(|a| a == "--all"));
+        return;
+    }
+
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let mutex = CreateMutexW(
+            std::ptr::null(),
+            1,
+            wide("Local\\TinyDictationSingleton").as_ptr(),
+        );
+        if mutex.is_null() {
+            return;
+        }
+        if windows_sys::Win32::Foundation::GetLastError()
+            == windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS
+        {
+            return;
+        }
+    }
+
+    run_gui();
+}
+
+fn run_gui() {
+    let (cmd_tx, cmd_rx) = unbounded();
+    let (evt_tx, evt_rx) = unbounded();
+    let (audio_tx, audio_rx) = unbounded();
+    spawn_engine(cmd_rx, evt_tx.clone());
+    pump_audio(audio_rx.clone(), cmd_tx.clone());
+
+    unsafe {
+        let hinstance = GetModuleHandleW(std::ptr::null());
+        Overlay::register(hinstance);
+        register_hidden(hinstance);
+
+        let hwnd = CreateWindowExW(
+            0,
+            wide(CLASS).as_ptr(),
+            wide("Tiny Dictation").as_ptr(),
+            WS_OVERLAPPED,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            0,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinstance,
+            std::ptr::null(),
+        );
+        APP_HWND.store(hwnd as isize, Ordering::SeqCst);
+
+        let overlay = Overlay::create(hinstance);
+        bind_app(hwnd, std::ptr::null_mut());
+
+        let mut tray = Tray::new(hwnd);
+        tray.add();
+
+        let config = Config::load();
+        apply_startup(config.start_with_windows);
+
+        let app = Box::new(App {
+            overlay,
+            tray,
+            config,
+            cmd_tx: cmd_tx.clone(),
+            evt_rx,
+            audio_tx,
+            audio_rx,
+            capture_running: Arc::new(AtomicBool::new(false)),
+            _capture: None,
+            target: std::ptr::null_mut(),
+            dictating: false,
+            ready: false,
+            last_commit_len: 0,
+            pending_insert: String::new(),
+        });
+        let app_ptr = Box::into_raw(app);
+        bind_app(hwnd, app_ptr);
+        // Keep overlay hwnd reachable; overlay is inside App.
+        let _ = &mut (*app_ptr).overlay;
+
+        RegisterHotKey(
+            hwnd,
+            HOTKEY_DICTATE,
+            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+            VK_SPACE as u32,
+        );
+        SetTimer(hwnd, TIMER_PUMP, 30, None);
+
+        if !models::shared_ready() || !models::pack_ready(models::default_pack_for_ui()) {
+            (*app_ptr).overlay.state.status = "Preparing models…".into();
+            (*app_ptr).overlay.show(OverlayMode::Setup);
+        }
+        let _ = cmd_tx.send(EngineCmd::Prepare);
+
+        let mut msg = MSG {
+            hwnd: std::ptr::null_mut(),
+            message: 0,
+            wParam: 0,
+            lParam: 0,
+            time: 0,
+            pt: windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
+        };
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        UnregisterHotKey(hwnd, HOTKEY_DICTATE);
+        UnregisterHotKey(hwnd, HOTKEY_ESC);
+        KillTimer(hwnd, TIMER_PUMP);
+        (*app_ptr).tray.remove();
+        let _ = cmd_tx.send(EngineCmd::Shutdown);
+        drop(Box::from_raw(app_ptr));
+        let _ = evt_tx;
+        let _ = ShowWindow;
+    }
+}
+
+fn pump_audio(audio_rx: Receiver<Vec<f32>>, cmd_tx: Sender<EngineCmd>) {
+    std::thread::spawn(move || {
+        while let Ok(chunk) = audio_rx.recv() {
+            if cmd_tx.send(EngineCmd::Audio(chunk)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+unsafe fn register_hidden(hinstance: windows_sys::Win32::Foundation::HINSTANCE) {
+    let class = wide(CLASS);
+    let wc = WNDCLASSW {
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: hinstance,
+        hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+        lpszClassName: class.as_ptr(),
+        ..std::mem::zeroed()
+    };
+    RegisterClassW(&wc);
+}
+
+unsafe extern "system" fn wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let ptr = windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+        hwnd,
+        windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+    ) as *mut App;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let app = &mut *ptr;
+    match msg {
+        WM_HOTKEY => {
+            match wparam as i32 {
+                HOTKEY_DICTATE => toggle_dictate(app),
+                HOTKEY_ESC => cancel_dictate(app),
+                _ => {}
+            }
+            0
+        }
+        WM_TIMER => {
+            pump_events(app);
+            0
+        }
+        WM_OVERLAY_DONE => {
+            finish_dictate(app);
+            0
+        }
+        WM_OVERLAY_CANCEL => {
+            cancel_dictate(app);
+            0
+        }
+        WM_TRAY => {
+            if lparam as u32 == WM_RBUTTONUP || lparam as u32 == 0x007B {
+                app.tray.popup(
+                    &app.config.language,
+                    app.config.auto_stop,
+                    app.config.start_with_windows,
+                );
+            } else if lparam as u32 == 0x0202 || lparam as u32 == 0x0203 {
+                toggle_dictate(app);
+            }
+            0
+        }
+        WM_COMMAND => {
+            handle_command(app, (wparam as u32 & 0xFFFF) as u16);
+            0
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+fn handle_command(app: &mut App, id: u16) {
+    match id {
+        ID_DICTATE => toggle_dictate(app),
+        ID_LANG_AUTO => {
+            app.config.language = "auto".into();
+            app.config.save();
+        }
+        ID_DOWNLOAD_ALL => {
+            app.overlay.state.status = "Downloading all language packs…".into();
+            app.overlay.show(OverlayMode::Setup);
+            let _ = app.cmd_tx.send(EngineCmd::DownloadAll);
+        }
+        ID_AUTOSTOP => {
+            app.config.auto_stop = !app.config.auto_stop;
+            app.config.save();
+        }
+        ID_STARTUP => {
+            app.config.start_with_windows = !app.config.start_with_windows;
+            app.config.save();
+            apply_startup(app.config.start_with_windows);
+        }
+        ID_QUIT => unsafe {
+            PostQuitMessage(0);
+        },
+        other if other >= ID_LANG_BASE => {
+            let idx = (other - ID_LANG_BASE) as usize;
+            if let Some((code, _, pack)) = LANGUAGES.get(idx) {
+                app.config.language = (*code).into();
+                app.config.save();
+                if !models::pack_ready(pack) {
+                    app.overlay.state.status = format!("Downloading {pack}…");
+                    app.overlay.show(OverlayMode::Setup);
+                    let _ = app.cmd_tx.send(EngineCmd::DownloadPack((*pack).into()));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn toggle_dictate(app: &mut App) {
+    if app.dictating {
+        finish_dictate(app);
+    } else {
+        start_dictate(app);
+    }
+}
+
+fn start_dictate(app: &mut App) {
+    if !app.ready {
+        app.overlay.state.status = "Still preparing models…".into();
+        app.overlay.show(OverlayMode::Setup);
+        let _ = app.cmd_tx.send(EngineCmd::Prepare);
+        return;
+    }
+    app.target = inject::remember_target();
+    app.dictating = true;
+    app.last_commit_len = 0;
+    app.pending_insert.clear();
+    app.overlay.state.status = "Listening…".into();
+    app.overlay.state.transcript.clear();
+    app.overlay.state.language = if app.config.language == "auto" {
+        "Auto".into()
+    } else {
+        models::language_name(&app.config.language)
+    };
+    app.overlay.state.progress = None;
+    app.overlay.show(OverlayMode::Listening);
+    unsafe {
+        RegisterHotKey(
+            APP_HWND.load(Ordering::SeqCst) as HWND,
+            HOTKEY_ESC,
+            MOD_NOREPEAT,
+            VK_ESCAPE as u32,
+        );
+    }
+    app.capture_running.store(true, Ordering::SeqCst);
+    match start_capture(app.audio_tx.clone(), app.capture_running.clone()) {
+        Ok(cap) => app._capture = Some(cap),
+        Err(e) => {
+            app.dictating = false;
+            app.overlay.state.status = e;
+            app.overlay.show(OverlayMode::Error);
+            return;
+        }
+    }
+    let _ = app.cmd_tx.send(EngineCmd::Start {
+        language: app.config.language.clone(),
+        auto_stop: app.config.auto_stop,
+    });
+}
+
+fn finish_dictate(app: &mut App) {
+    if !app.dictating {
+        if app.overlay.state.mode != OverlayMode::Hidden {
+            app.overlay.hide();
+        }
+        return;
+    }
+    app.capture_running.store(false, Ordering::SeqCst);
+    app._capture = None;
+    let _ = app.cmd_tx.send(EngineCmd::Stop);
+}
+
+fn cancel_dictate(app: &mut App) {
+    app.capture_running.store(false, Ordering::SeqCst);
+    app._capture = None;
+    app.dictating = false;
+    let _ = app.cmd_tx.send(EngineCmd::Cancel);
+    unsafe {
+        UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
+    }
+    app.overlay.hide();
+}
+
+fn pump_events(app: &mut App) {
+    while let Ok(evt) = app.evt_rx.try_recv() {
+        match evt {
+            EngineEvt::Ready => {
+                app.ready = true;
+                if app.overlay.state.mode == OverlayMode::Setup && !app.dictating {
+                    app.overlay.hide();
+                }
+            }
+            EngineEvt::Status(s) => {
+                app.overlay.state.status = s;
+                if matches!(
+                    app.overlay.state.mode,
+                    OverlayMode::Setup | OverlayMode::Listening | OverlayMode::Error
+                ) {
+                    app.overlay.refresh();
+                }
+            }
+            EngineEvt::Download { label, got, total } => {
+                app.overlay.state.status = format!("Downloading {label}");
+                app.overlay.state.progress = total.map(|t| got as f32 / t.max(1) as f32);
+                app.overlay.state.transcript = match total {
+                    Some(t) => format!("{:.1} / {:.1} MB", got as f32 / 1e6, t as f32 / 1e6),
+                    None => format!("{:.1} MB", got as f32 / 1e6),
+                };
+                app.overlay.show(OverlayMode::Setup);
+            }
+            EngineEvt::Level(v) => {
+                if app.dictating {
+                    app.overlay.state.level = v;
+                    app.overlay.refresh();
+                }
+            }
+            EngineEvt::Partial(text) => {
+                app.overlay.state.transcript = text;
+                app.overlay.refresh();
+            }
+            EngineEvt::Commit(piece) => {
+                if !piece.is_empty() {
+                    inject::restore_target(app.target);
+                    inject::type_text(&piece);
+                    app.pending_insert.push_str(&piece);
+                    app.last_commit_len = app.pending_insert.len();
+                }
+            }
+            EngineEvt::Language { name, .. } => {
+                app.overlay.state.language = name;
+                app.overlay.refresh();
+            }
+            EngineEvt::Finished { text } => {
+                app.capture_running.store(false, Ordering::SeqCst);
+                app._capture = None;
+                app.dictating = false;
+                unsafe {
+                    UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
+                }
+                // Insert anything that never arrived as a live commit.
+                if app.pending_insert.trim().is_empty() && !text.trim().is_empty() {
+                    inject::restore_target(app.target);
+                    inject::type_text(text.trim());
+                }
+                app.overlay.hide();
+            }
+            EngineEvt::Cancelled => {
+                app.dictating = false;
+                app.overlay.hide();
+            }
+            EngineEvt::Error(e) => {
+                app.capture_running.store(false, Ordering::SeqCst);
+                app._capture = None;
+                app.dictating = false;
+                app.overlay.state.status = e;
+                app.overlay.show(OverlayMode::Error);
+            }
+        }
+    }
+}
+
+fn apply_startup(enable: bool) {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_SET_VALUE,
+        REG_SZ,
+    };
+    unsafe {
+        let mut hkey = std::ptr::null_mut();
+        let path = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+        if RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) != 0 {
+            return;
+        }
+        let name = wide("TinyDictation");
+        if enable {
+            if let Ok(exe) = std::env::current_exe() {
+                let value = wide(&exe.to_string_lossy());
+                let bytes = std::slice::from_raw_parts(
+                    value.as_ptr() as *const u8,
+                    value.len() * 2,
+                );
+                let _ = RegSetValueExW(
+                    hkey,
+                    name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    bytes.as_ptr(),
+                    bytes.len() as u32,
+                );
+            }
+        } else {
+            let _ = RegDeleteValueW(hkey, name.as_ptr());
+        }
+        RegCloseKey(hkey);
+    }
+}
+
+fn attach_console() {
+    unsafe {
+        const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+        if windows_sys::Win32::System::Console::AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            windows_sys::Win32::System::Console::AllocConsole();
+        }
+    }
+}
+
+fn download_cli(all: bool) {
+    println!("Downloading TinyASR models into {}", models::models_dir().display());
+    let files: Vec<String> = if all {
+        models::SHARED_FILES
+            .iter()
+            .map(|s| s.to_string())
+            .chain(models::PACKS.iter().map(|p| format!("{p}.tzf.gz")))
+            .collect()
+    } else {
+        let mut v: Vec<String> = models::SHARED_FILES.iter().map(|s| s.to_string()).collect();
+        v.push(format!("{}.tzf.gz", models::default_pack_for_ui()));
+        v
+    };
+    for file in files {
+        print!("  {file} ... ");
+        match models::download_and_unpack(&file, |_, _| {}) {
+            Ok(p) => println!("ok ({})", p.display()),
+            Err(e) => {
+                println!("FAILED: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+static _KEEP: Mutex<()> = Mutex::new(());

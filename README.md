@@ -1,0 +1,48 @@
+# Tiny Dictation
+
+Native Windows speech-to-text that works in any app. Press a hotkey, speak, and the recognized text is typed into the focused window.
+
+Recognition and language detection run **on-device** with:
+
+- [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) language packs
+- [`tinylid.bin.gz`](https://huggingface.co/TelegramMessenger/TinyASR/blob/main/models/tinylid.bin.gz) for spoken language identification
+- Silero VAD and `tinypar` for speech detection and paragraphing
+
+## Use
+
+1. Start `tiny-dictation.exe`. It lives in the system tray.
+2. Click into any text field (Notepad, browser, Word, chat, …).
+3. Press **Ctrl+Shift+Space**.
+4. Speak. Live text appears in the popup; finished sentences are typed into the app.
+5. Pause, click **Done**, or press the hotkey again to finish. **Esc** cancels.
+
+The tray menu can pin a language, download every TinyASR pack, enable auto-stop after a pause, and start the app with Windows.
+
+On first launch the app downloads the shared models plus the English/Russian/Ukrainian pack from Hugging Face. Other languages download when they are detected or selected.
+
+## Build
+
+This project needs the Rust MSVC toolchain and Visual Studio C++ Build Tools.
+
+```powershell
+# If vendor/tinyasr is missing:
+git clone --depth 1 --filter=blob:none --sparse https://github.com/dkaraush/tinyasr.git vendor/tinyasr
+git -C vendor/tinyasr sparse-checkout set src include
+
+scripts\build-arm64.bat --release
+.\target\release\tiny-dictation.exe
+```
+
+Useful commands:
+
+```powershell
+.\target\release\tiny-dictation.exe --download-models
+.\target\release\tiny-dictation.exe --download-models --all
+.\target\release\tiny-dictation.exe --transcribe sample.wav --lang auto
+```
+
+Models are stored in `%LOCALAPPDATA%\TinyDictation\models`.
+
+## License
+
+TinyASR, tinylid, and the model files are **GPL-3.0-or-later**. This application links that library and is distributed under the same license. See `LICENSE`.
