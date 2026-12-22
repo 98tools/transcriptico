@@ -14,7 +14,8 @@ Recognition and language detection run **on-device** with:
 2. Click into any text field (Notepad, browser, Word, chat, …).
 3. Press **Ctrl+Shift+Space**.
 4. Speak. Live text appears in the popup; finished sentences are typed into the app.
-5. Pause, click **Done**, or press the hotkey again to finish. **Esc** cancels.
+5. If the detected language is wrong, click the right language on the popup. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced.
+6. Pause, click **Done**, or press the hotkey again to finish. **Esc** cancels.
 
 Open **Settings** from the tray icon to:
 
