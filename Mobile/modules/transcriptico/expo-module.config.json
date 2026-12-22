@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android", "web"],
+  "apple": {
+    "modules": ["TranscripticoModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.transcriptico.TranscripticoModule"]
+  }
+}

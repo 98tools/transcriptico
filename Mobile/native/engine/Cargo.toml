@@ -1,0 +1,30 @@
+[package]
+name = "transcriptico_engine"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "On-device transcriptico recognition engine for Android and iOS"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+tinyasr = { path = "../../vendor/tinyasr" }
+crossbeam-channel = "0.5"
+serde_json = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+jni = "0.21"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# tinyasr's kernels use wrapping arithmetic that panics under debug overflow checks.
+[profile.dev.package.tinyasr]
+opt-level = 2
+overflow-checks = false

@@ -1,0 +1,46 @@
+# transcriptico
+
+Expo React Native speech-to-text for Android and iOS. The recognition logic matches the Windows app: Telegram TinyASR, tinylid, Silero VAD, and tinypar, all on the device.
+
+## Use
+
+1. Open transcriptico. The first launch downloads the shared models and the English pack.
+2. Tap **Dictate**, or use the overlay button on Android and the transcriptico keyboard on iOS while you are in another app.
+3. Speak. Finished sentences are written into the text box. The in-app text box receives them when dictation starts inside transcriptico.
+4. Correct the language from the language chips while dictation is running. **Any** detects any language for the current dictation.
+5. Tap **Done**, wait for silence, or tap **Cancel**.
+
+On Android, allow the microphone, display over other apps, and the transcriptico accessibility service so dictation can start from another app and type into the focused field.
+
+On iOS, add the transcriptico keyboard and allow Full Access. Recognition runs in the app. The keyboard inserts the committed text. If transcriptico is not running, Dictate on the keyboard opens the app.
+
+Settings, language packs, silence stop, typing modes, and optional history follow [`../features.md`](../features.md).
+
+Models are stored in the app document directory under `transcriptico/models`. Settings are `transcriptico/config.json`. History is `transcriptico/history.json`.
+
+## Build
+
+Android needs JDK 17, the Android SDK, and the NDK. iOS needs macOS and Xcode.
+
+```bash
+cd Mobile
+npm install
+scripts/build-android-engine.sh
+npx expo run:android
+```
+
+```bash
+cd Mobile
+npm install
+scripts/build-ios-engine.sh
+npx expo prebuild --platform ios
+npx expo run:ios
+```
+
+The iOS keyboard target is generated from `targets/keyboard` during prebuild.
+
+`scripts/fetch-tinyasr.sh` checks out the same TinyASR revision used by the Windows and Linux apps.
+
+## License
+
+TinyASR, tinylid, and the model files are **GPL-3.0-or-later**. This application links that library and is distributed under the same license. See `LICENSE`.

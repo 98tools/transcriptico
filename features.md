@@ -2,12 +2,12 @@
 
 This file is the source of truth for transcriptico. Every platform build must match the behavior described here, so the Windows, Android, iOS, Linux, Mac, and Web apps stay the same product.
 
-Windows is the finished reference implementation. Linux follows the same product behavior. The other platforms are future builds. Where a platform cannot use the same control, it must provide the equivalent result. Example: Windows types into the focused text box; a phone build must still deliver the same transcript into the field the user is editing.
+Windows is the finished reference implementation. Linux follows the same product behavior. Android and iOS use the Expo app in `Mobile/`. Where a platform cannot use the same control, it must provide the equivalent result. Example: Windows types into the focused text box; a phone build must still deliver the same transcript into the field the user is editing.
 
 Status words used below:
 
 - **Present**: implemented in the Windows app and required on every platform.
-- **Future**: not built yet. The separate Android, iOS, Mac, and Web apps are future work and must implement every Present feature.
+- **Future**: not built yet. The separate Mac and Web apps are future work and must implement every Present feature. Android and iOS are built from the Expo app and must implement every Present feature.
 
 ## Product
 
@@ -41,7 +41,7 @@ Language packs are `.tzf.gz` archives. A pack is ready when the unpacked `.tzf` 
 
 `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models`
 
-On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. On Linux they are stored in `~/.local/share/transcriptico/models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
+On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. On Linux they are stored in `~/.local/share/transcriptico/models`. On Android and iOS they are stored in the app document directory under `transcriptico/models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
 
 ## Languages
 
@@ -137,6 +137,7 @@ Present.
 
 - The user clicks into a text field, then starts dictation.
 - On Windows the global hotkey is **Ctrl+Shift+Space**. On Linux the global hotkey is **Ctrl+Alt+Space**. The same hotkey finishes an active dictation. The tray menu can also start or finish dictation. A left click on the tray icon toggles dictation.
+- On Android the reachable dictate control is the **Dictate** button in the app and the overlay button shown over other apps. On iOS it is the **Dictate** button in the app and on the transcriptico keyboard.
 - Other platforms must offer an equivalent start and finish action that works while the user is in another app. Desktop platforms should keep a global shortcut. Phone and web builds should keep a clearly reachable dictate control.
 - If models are still being prepared, starting dictation shows a setup popup that says the models are still preparing, and does not start the microphone.
 - While dictation is active, **Esc** cancels it. On Windows, Esc is registered only during dictation.
@@ -257,7 +258,7 @@ Other settings:
 
 Saving requires at least one language. After a successful save, any newly selected language whose pack is missing is downloaded automatically. The status line reports the save, the active languages, and the silence wait, or reports that the missing packs are downloading. Download progress is also shown in Settings.
 
-Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`. On Linux the file is `~/.local/share/transcriptico/config.json`.
+Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`. On Linux the file is `~/.local/share/transcriptico/config.json`. On Android and iOS the file is `transcriptico/config.json` in the app document directory.
 
 Default settings:
 
@@ -292,7 +293,7 @@ Present, and optional.
 - When it is on, the transcript is kept after Done, a silence stop, Esc, Cancel, a move to the next text box in follow mode, or an error.
 - Empty text is not saved. If the newest saved text is identical to the new text, it is not saved again.
 - History keeps the newest 500 dictations. Each entry stores the local time as `YYYY-MM-DD HH:MM` and the full text.
-- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`. On Linux the file is `~/.local/share/transcriptico/history.json`.
+- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`. On Linux the file is `~/.local/share/transcriptico/history.json`. On Android and iOS the file is `transcriptico/history.json` in the app document directory.
 - History opens from the tray, from Settings, or from the History button on the hovered popup.
 - The History window lists saved dictations, newest first, and shows the full text of the selected entry.
 - **Copy** copies the selected entry.
@@ -342,14 +343,22 @@ Present.
 - Recognition runs on the device. The app downloads model files, and does not upload dictation audio for recognition.
 - TinyASR, tinylid, and the model files are GPL-3.0-or-later. Apps that link that library are distributed under the same license.
 
+## Phone builds
+
+Present on Android and iOS.
+
+- The phone app keeps the same recognition, languages, typing modes, language correction, settings, downloads, and optional history.
+- Android types into another app through the transcriptico accessibility service, and keeps a dictate overlay above other apps.
+- iOS types into another app through the transcriptico keyboard. The keyboard asks the app to run recognition, then inserts the committed text.
+- **Start with Windows** is **Start with the phone** on Android and **Start at login** on iOS. On Android it starts the dictate overlay after the phone starts. On iOS the keyboard remains the dictate control after the phone starts.
+- Esc is the **Cancel** button. The tray menu is the Settings and History screens, plus **Download all language packs**.
+
 ## Future platform builds
 
 Future.
 
 Separate applications will be developed for:
 
-- Android
-- iOS
 - Mac
 - Web
 

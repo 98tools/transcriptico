@@ -3,3 +3,8 @@
 *.wav
 *.pdb
 .DS_Store
+Mobile/node_modules/
+Mobile/.expo/
+Mobile/android/
+Mobile/ios/
+Mobile/vendor/

@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "transcriptico",
+    "slug": "transcriptico",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "transcriptico",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "tools.ninetools.transcriptico",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "transcriptico listens on this device and writes the recognized text into the text box you are editing.",
+        "UIBackgroundModes": ["audio"]
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": ["group.tools98.transcriptico"]
+      }
+    },
+    "android": {
+      "package": "tools.ninetools.transcriptico",
+      "permissions": [
+        "RECORD_AUDIO",
+        "INTERNET",
+        "SYSTEM_ALERT_WINDOW",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_SPECIAL_USE",
+        "POST_NOTIFICATIONS",
+        "RECEIVE_BOOT_COMPLETED",
+        "WAKE_LOCK"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#101827",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": ["./plugins/withTranscriptico.js", "@bacons/apple-targets"]
+  }
+}
