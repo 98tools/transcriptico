@@ -23,8 +23,11 @@ Open **Settings** from the tray icon to:
 - download only those language packs
 - set how many seconds of silence to wait before dictation stops (1–60)
 - turn on **Type only new speech into each text box I click**
+- choose **Return to the original text box when typing**
 
-That last option is off by default. With it off, dictation keeps one continuous transcript. With it on, keep speaking while you move between text boxes: each box gets only the speech after you click it, and earlier boxes keep what was already typed.
+**Type only new speech into each text box I click** is off by default. With it off, dictation keeps one continuous transcript. With it on, keep speaking while you move between text boxes: each box gets only the speech after you click it, and earlier boxes keep what was already typed.
+
+**Return to the original text box when typing** is on by default, and it applies only while the follow-the-text-box option is off. Turn it off if you want to click somewhere else while dictation continues without being pulled back to the first text box.
 
 Language detection starts limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly. The globe button on the dictation popup lifts that limit for the current session when you click it.
 

@@ -68,6 +68,7 @@ pub struct App {
     target: HWND,
     focus_key: Option<(HWND, HWND)>,
     follow_focus: bool,
+    refocus_target: bool,
     dictating: bool,
     ready: bool,
     last_commit_len: usize,
@@ -188,6 +189,7 @@ fn run_gui() {
             target: std::ptr::null_mut(),
             focus_key: None,
             follow_focus: false,
+            refocus_target: true,
             dictating: false,
             ready: false,
             last_commit_len: 0,
@@ -393,6 +395,7 @@ fn start_dictate(app: &mut App) {
     }
     app.target = inject::remember_target();
     app.follow_focus = app.config.follow_focus;
+    app.refocus_target = app.config.refocus_target && !app.follow_focus;
     app.focus_key = inject::focused_target();
     app.dictating = true;
     app.last_commit_len = 0;
@@ -609,7 +612,7 @@ fn pump_events(app: &mut App) {
             }
             EngineEvt::Commit(piece) => {
                 if !piece.is_empty() {
-                    if !app.follow_focus {
+                    if app.refocus_target {
                         inject::restore_target(app.target);
                     }
                     inject::type_text(&piece);
@@ -618,7 +621,7 @@ fn pump_events(app: &mut App) {
                 }
             }
             EngineEvt::ReplaceAll { text } => {
-                if !app.follow_focus {
+                if app.refocus_target {
                     inject::restore_target(app.target);
                 }
                 inject::delete_inserted(&app.pending_insert);
@@ -646,7 +649,9 @@ fn pump_events(app: &mut App) {
                     && app.pending_insert.trim().is_empty()
                     && !text.trim().is_empty()
                 {
-                    inject::restore_target(app.target);
+                    if app.refocus_target {
+                        inject::restore_target(app.target);
+                    }
                     inject::type_text(text.trim());
                 } else if app.follow_focus
                     && app.pending_insert.trim().is_empty()
