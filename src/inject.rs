@@ -15,6 +15,18 @@ pub fn remember_target() -> HWND {
     unsafe { GetForegroundWindow() }
 }
 
+pub fn foreground_is_ours() -> bool {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(foreground, &mut pid);
+        pid == GetCurrentProcessId()
+    }
+}
+
 pub fn focused_target() -> Option<(HWND, HWND)> {
     unsafe {
         let foreground = GetForegroundWindow();

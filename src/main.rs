@@ -48,6 +48,7 @@ pub const WM_OVERLAY_LANG: u32 = WM_APP + 8;
 pub const WM_OVERLAY_ANY: u32 = WM_APP + 9;
 pub const WM_OVERLAY_MENU: u32 = WM_APP + 10;
 pub const WM_OVERLAY_SCROLL: u32 = WM_APP + 11;
+pub const WM_OVERLAY_SETTINGS: u32 = WM_APP + 12;
 pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const HOTKEY_DICTATE: i32 = 1;
@@ -290,6 +291,7 @@ unsafe extern "system" fn wnd_proc(
         WM_TIMER => {
             follow_focused_box(app);
             pump_events(app);
+            app.overlay.poll_copy_shortcut();
             0
         }
         WM_OVERLAY_DONE => {
@@ -314,6 +316,10 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_OVERLAY_SCROLL => {
             scroll_language_menu(app, wparam as i32);
+            0
+        }
+        WM_OVERLAY_SETTINGS => {
+            app.settings_hwnd = SettingsWindow::open(app.settings_hwnd, &app.config);
             0
         }
         WM_TRAY => {
@@ -631,7 +637,7 @@ fn pump_events(app: &mut App) {
             EngineEvt::Commit(piece) => {
                 if !piece.is_empty() {
                     follow_focused_box(app);
-                    if app.refocus_target {
+                    if app.refocus_target || inject::foreground_is_ours() {
                         inject::restore_target(app.target);
                     }
                     inject::type_text(&piece);
@@ -642,7 +648,7 @@ fn pump_events(app: &mut App) {
             }
             EngineEvt::ReplaceAll { text } => {
                 follow_focused_box(app);
-                if app.refocus_target {
+                if app.refocus_target || inject::foreground_is_ours() {
                     inject::restore_target(app.target);
                 }
                 inject::delete_inserted(&app.pending_insert);
@@ -668,7 +674,7 @@ fn pump_events(app: &mut App) {
                 // Follow mode types only the current box, so never replay the whole session.
                 if app.pending_insert.trim().is_empty() && !text.trim().is_empty() {
                     follow_focused_box(app);
-                    if app.refocus_target {
+                    if app.refocus_target || inject::foreground_is_ours() {
                         inject::restore_target(app.target);
                     }
                     inject::type_text(text.trim());

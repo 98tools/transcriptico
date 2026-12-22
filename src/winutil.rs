@@ -4,8 +4,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD,
     HBRUSH, HFONT, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
+use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    GetSystemMetrics, SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA,
 };
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -18,6 +19,19 @@ pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
 
 pub fn screen_size() -> (i32, i32) {
     unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+pub fn work_area() -> RECT {
+    unsafe {
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: GetSystemMetrics(SM_CXSCREEN),
+            bottom: GetSystemMetrics(SM_CYSCREEN),
+        };
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut rc as *mut RECT as *mut _, 0);
+        rc
+    }
 }
 
 pub fn make_font(px: i32, weight: i32) -> HFONT {

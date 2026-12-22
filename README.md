@@ -13,11 +13,12 @@ Recognition and language detection run **on-device** with:
 1. Start `tiny-dictation.exe`. It lives in the system tray.
 2. Click into any text field (Notepad, browser, Word, chat, …).
 3. Press **Ctrl+Shift+Space**.
-4. Speak. Live text appears in the popup; finished sentences are typed into the app.
-5. If the detected language is wrong, click the right language on the popup. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button is first: click it to detect any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
-6. Pause, click **Done**, or press the hotkey again to finish. **Esc** cancels.
+4. Speak. The popup sits above the taskbar and shows the live text. Finished sentences are typed into the app.
+5. Hover the popup to show language buttons, **Copy**, **Done**, **Cancel**, and **Settings**. Drag across the text to select it, then click **Copy** or press **Ctrl+C**. If the text is taller than the popup, scroll with the mouse wheel.
+6. If the detected language is wrong, hover the popup and click the right language. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button detects any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
+7. Pause, hover and click **Done**, or press the hotkey again to finish. **Esc** cancels.
 
-Open **Settings** from the tray icon to:
+Open **Settings** from the tray icon, or hover the popup and click the settings button, to:
 
 - check the languages you speak, for example Arabic, English, and Turkish
 - download only those language packs
