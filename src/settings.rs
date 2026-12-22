@@ -31,6 +31,7 @@ const IDC_SLIDER: i32 = 2007;
 const IDC_SECONDS: i32 = 2008;
 const IDC_STATUS: i32 = 2009;
 const IDC_HINT: i32 = 2010;
+const IDC_FOLLOW: i32 = 2011;
 const TBM_GETPOS: u32 = 1024;
 
 pub const WM_SETTINGS_SAVE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 6;
@@ -70,7 +71,7 @@ impl SettingsWindow {
             let hinstance = GetModuleHandleW(std::ptr::null());
             let (sw, sh) = screen_size();
             let w = 700;
-            let h = 760;
+            let h = 800;
             let hwnd = CreateWindowExW(
                 0,
                 wide(CLASS).as_ptr(),
@@ -118,6 +119,7 @@ impl SettingsWindow {
             cfg.preferred_languages = checked_languages(hwnd);
             cfg.auto_stop = is_checked(hwnd, IDC_AUTOSTOP);
             cfg.start_with_windows = is_checked(hwnd, IDC_STARTUP);
+            cfg.follow_focus = is_checked(hwnd, IDC_FOLLOW);
             cfg.silence_seconds = read_seconds(hwnd);
             cfg.normalize();
         }
@@ -274,13 +276,25 @@ unsafe fn build_controls(hwnd: HWND) {
         BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
         font,
     );
-    create_child(hwnd, "STATIC", "", 16, 618, 652, 28, IDC_STATUS, 0, font);
+    create_child(
+        hwnd,
+        "BUTTON",
+        "Type only new speech into each text box I click",
+        16,
+        616,
+        460,
+        24,
+        IDC_FOLLOW,
+        BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
+        font,
+    );
+    create_child(hwnd, "STATIC", "", 16, 648, 652, 28, IDC_STATUS, 0, font);
     create_child(
         hwnd,
         "BUTTON",
         "Save",
         476,
-        656,
+        690,
         90,
         32,
         IDC_SAVE,
@@ -292,7 +306,7 @@ unsafe fn build_controls(hwnd: HWND) {
         "BUTTON",
         "Close",
         576,
-        656,
+        690,
         90,
         32,
         IDC_CLOSE,
@@ -373,6 +387,7 @@ unsafe fn fill_from_config(hwnd: HWND, config: &Config) {
     }
     set_checked(hwnd, IDC_AUTOSTOP, config.auto_stop);
     set_checked(hwnd, IDC_STARTUP, config.start_with_windows);
+    set_checked(hwnd, IDC_FOLLOW, config.follow_focus);
     let secs = config.silence_seconds.round() as i32;
     SendMessageW(GetDlgItem(hwnd, IDC_SLIDER), TBM_SETPOS, 1, secs as isize);
     SetWindowTextW(

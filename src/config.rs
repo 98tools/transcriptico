@@ -22,6 +22,9 @@ pub struct Config {
     pub silence_seconds: f32,
     #[serde(default)]
     pub start_with_windows: bool,
+    /// When true, each newly focused text box receives only the speech after that click.
+    #[serde(default)]
+    pub follow_focus: bool,
 }
 
 fn default_language() -> String {
@@ -39,6 +42,7 @@ impl Default for Config {
             auto_stop: true,
             silence_seconds: 3.0,
             start_with_windows: false,
+            follow_focus: false,
         }
     }
 }

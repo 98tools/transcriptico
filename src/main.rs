@@ -18,7 +18,8 @@ use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
 use crate::overlay::{bind_app, Overlay, OverlayMode};
 use crate::settings::{SettingsWindow, WM_SETTINGS_DOWNLOAD, WM_SETTINGS_SAVE};
 use crate::tray::{
-    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_QUIT, ID_SETTINGS, ID_STARTUP, WM_TRAY,
+    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_QUIT, ID_SETTINGS, ID_STARTUP,
+    WM_TRAY,
 };
 use crate::winutil::wide;
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -65,6 +66,8 @@ pub struct App {
     capture_running: Arc<AtomicBool>,
     _capture: Option<audio::Capture>,
     target: HWND,
+    focus_key: Option<(HWND, HWND)>,
+    follow_focus: bool,
     dictating: bool,
     ready: bool,
     last_commit_len: usize,
@@ -183,6 +186,8 @@ fn run_gui() {
             capture_running: Arc::new(AtomicBool::new(false)),
             _capture: None,
             target: std::ptr::null_mut(),
+            focus_key: None,
+            follow_focus: false,
             dictating: false,
             ready: false,
             last_commit_len: 0,
@@ -280,6 +285,7 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_TIMER => {
             pump_events(app);
+            follow_focused_box(app);
             0
         }
         WM_OVERLAY_DONE => {
@@ -312,6 +318,7 @@ unsafe extern "system" fn wnd_proc(
                     &app.config.preferred_label(),
                     app.config.auto_stop,
                     app.config.start_with_windows,
+                    app.config.follow_focus,
                 );
             } else if lparam as u32 == 0x0202 || lparam as u32 == 0x0203 {
                 toggle_dictate(app);
@@ -358,6 +365,10 @@ fn handle_command(app: &mut App, id: u16) {
             app.config.save();
             apply_startup(app.config.start_with_windows);
         }
+        ID_FOLLOW => {
+            app.config.follow_focus = !app.config.follow_focus;
+            app.config.save();
+        }
         ID_QUIT => unsafe {
             PostQuitMessage(0);
         },
@@ -381,6 +392,8 @@ fn start_dictate(app: &mut App) {
         return;
     }
     app.target = inject::remember_target();
+    app.follow_focus = app.config.follow_focus;
+    app.focus_key = inject::focused_target();
     app.dictating = true;
     app.last_commit_len = 0;
     app.pending_insert.clear();
@@ -392,6 +405,7 @@ fn start_dictate(app: &mut App) {
     app.overlay.state.detect_any = false;
     app.overlay.state.lang_menu_open = false;
     app.overlay.state.lang_menu_scroll = 0;
+    app.overlay.state.follow_focus = app.follow_focus;
     app.overlay.state.progress = None;
     app.overlay.show(OverlayMode::Listening);
     unsafe {
@@ -416,7 +430,26 @@ fn start_dictate(app: &mut App) {
         preferred: app.config.preferred_languages.clone(),
         auto_stop: app.config.auto_stop,
         silence_seconds: app.config.silence_seconds,
+        follow_focus: app.follow_focus,
     });
+}
+
+fn follow_focused_box(app: &mut App) {
+    if !app.dictating || !app.follow_focus {
+        return;
+    }
+    let Some(next) = inject::focused_target() else {
+        return;
+    };
+    if app.focus_key == Some(next) {
+        return;
+    }
+    app.focus_key = Some(next);
+    app.target = next.0;
+    app.pending_insert.clear();
+    app.overlay.state.transcript.clear();
+    app.overlay.refresh();
+    let _ = app.cmd_tx.send(EngineCmd::NewFocus);
 }
 
 fn dictation_languages(config: &Config) -> Vec<(String, String)> {
@@ -576,14 +609,18 @@ fn pump_events(app: &mut App) {
             }
             EngineEvt::Commit(piece) => {
                 if !piece.is_empty() {
-                    inject::restore_target(app.target);
+                    if !app.follow_focus {
+                        inject::restore_target(app.target);
+                    }
                     inject::type_text(&piece);
                     app.pending_insert.push_str(&piece);
                     app.last_commit_len = app.pending_insert.len();
                 }
             }
             EngineEvt::ReplaceAll { text } => {
-                inject::restore_target(app.target);
+                if !app.follow_focus {
+                    inject::restore_target(app.target);
+                }
                 inject::delete_inserted(&app.pending_insert);
                 if !text.is_empty() {
                     inject::type_text(&text);
@@ -604,8 +641,17 @@ fn pump_events(app: &mut App) {
                     UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
                 }
                 // Insert anything that never arrived as a live commit.
-                if app.pending_insert.trim().is_empty() && !text.trim().is_empty() {
+                // Follow mode types only the current box, so never replay the whole session.
+                if !app.follow_focus
+                    && app.pending_insert.trim().is_empty()
+                    && !text.trim().is_empty()
+                {
                     inject::restore_target(app.target);
+                    inject::type_text(text.trim());
+                } else if app.follow_focus
+                    && app.pending_insert.trim().is_empty()
+                    && !text.trim().is_empty()
+                {
                     inject::type_text(text.trim());
                 }
                 app.overlay.hide();
@@ -664,9 +710,14 @@ fn save_settings(app: &mut App, hwnd: HWND) {
         SettingsWindow::set_status(
             hwnd,
             &format!(
-                "Saved. Detecting among {}. Silence wait: {:.0}s.",
+                "Saved. Detecting among {}. Silence wait: {:.0}s.{}",
                 app.config.preferred_label(),
-                app.config.silence_seconds
+                app.config.silence_seconds,
+                if app.config.follow_focus {
+                    " New speech follows each text box."
+                } else {
+                    ""
+                }
             ),
         );
         if !app.ready {

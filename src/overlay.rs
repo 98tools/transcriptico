@@ -42,6 +42,7 @@ pub struct OverlayState {
     pub detect_any: bool,
     pub lang_menu_open: bool,
     pub lang_menu_scroll: i32,
+    pub follow_focus: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -101,6 +102,7 @@ impl Overlay {
                 detect_any: false,
                 lang_menu_open: false,
                 lang_menu_scroll: 0,
+                follow_focus: false,
                 transcript: String::new(),
                 level: 0.0,
                 progress: None,
@@ -296,6 +298,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let detect_any = state.map(|s| s.detect_any).unwrap_or(false);
     let lang_menu_open = state.map(|s| s.lang_menu_open).unwrap_or(false);
     let lang_menu_scroll = state.map(|s| s.lang_menu_scroll).unwrap_or(0);
+    let follow_focus = state.map(|s| s.follow_focus).unwrap_or(false);
     let transcript = state.map(|s| s.transcript.as_str()).unwrap_or("");
     let level = state.map(|s| s.level).unwrap_or(0.0);
     let mode = state.map(|s| s.mode).unwrap_or(OverlayMode::Listening);
@@ -456,6 +459,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         match mode {
             OverlayMode::Setup => "Downloading TinyASR models for on-device dictation…",
             OverlayMode::Error => status,
+            _ if follow_focus => "Click a text box, then speak. The next box gets only new speech.",
             _ => "Speak now. Use the globe for any language, or pick one.",
         }
     } else {
@@ -508,6 +512,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let hint = match mode {
         OverlayMode::Setup => "First launch downloads models from Hugging Face",
         OverlayMode::Error => "Click Close, or press Esc",
+        _ if follow_focus => "New text box gets only new speech     Esc  Cancel",
         _ => "Globe detects any language     Esc  Cancel",
     };
     let mut hint_rc = RECT {

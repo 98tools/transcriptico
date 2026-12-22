@@ -15,6 +15,7 @@ pub enum EngineCmd {
         preferred: Vec<String>,
         auto_stop: bool,
         silence_seconds: f32,
+        follow_focus: bool,
     },
     Audio(Vec<f32>),
     Stop,
@@ -24,6 +25,7 @@ pub enum EngineCmd {
     DownloadAll,
     SetLanguage(String),
     DetectAny,
+    NewFocus,
     Shutdown,
 }
 
@@ -132,6 +134,14 @@ impl Engine {
     }
 }
 
+fn segment_audio(buffer: &[f32], follow_focus: bool, segment_at: usize) -> &[f32] {
+    if follow_focus {
+        &buffer[segment_at.min(buffer.len())..]
+    } else {
+        buffer
+    }
+}
+
 fn detect_langs(preferred: &[String]) -> Vec<String> {
     if preferred.is_empty() {
         models::downloaded_languages()
@@ -197,6 +207,8 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
     let mut allowed_langs: Vec<String> = Vec::new();
     let mut auto_stop = true;
     let mut silence_seconds = 3.0f32;
+    let mut follow_focus = false;
+    let mut segment_at = 0usize;
     let mut listening = false;
     let mut buffer: Vec<f32> = Vec::new();
     let mut session_ready = false;
@@ -237,6 +249,34 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     let _ = evt_tx.send(EngineEvt::Ready);
                 }
             }
+            EngineCmd::NewFocus => {
+                if !listening || !follow_focus {
+                    continue;
+                }
+                // Drop the unfinished tail from the previous box. It was never typed,
+                // and the click has already moved focus to the next box.
+                live = None;
+                committed.clear();
+                partial.clear();
+                segment_at = buffer.len();
+                speech_seen = false;
+                if session_ready && session_lang != "auto" {
+                    match Live::start(&engine, &session_lang) {
+                        Ok(session) => live = Some(session),
+                        Err(e) => {
+                            listening = false;
+                            let _ = evt_tx.send(EngineEvt::Error(e));
+                            continue;
+                        }
+                    }
+                } else {
+                    session_ready = false;
+                    session_lang = "auto".into();
+                    started = Instant::now();
+                }
+                let _ = evt_tx.send(EngineEvt::Partial(String::new()));
+                let _ = evt_tx.send(EngineEvt::Status("Listening…".into()));
+            }
             EngineCmd::DetectAny => {
                 if !listening {
                     continue;
@@ -247,8 +287,9 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     session_lang = "auto".into();
                     continue;
                 }
+                let audio = segment_audio(&buffer, follow_focus, segment_at);
                 let detected = engine
-                    .detect_language(&buffer, &allowed_langs)
+                    .detect_language(audio, &allowed_langs)
                     .map(|(c, _)| models::normalize_lang(&c))
                     .filter(|c| pack_for_lang(c).is_some())
                     .unwrap_or_else(|| {
@@ -265,7 +306,7 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     &mut session_ready,
                     &mut committed,
                     &mut partial,
-                    &buffer,
+                    audio,
                     &detected,
                     &evt_tx,
                 ) {
@@ -290,6 +331,7 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     "Switching to {}…",
                     language_name(&lang)
                 )));
+                let audio = segment_audio(&buffer, follow_focus, segment_at);
                 if let Err(e) = restart_in_language(
                     &mut engine,
                     &mut live,
@@ -297,7 +339,7 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     &mut session_ready,
                     &mut committed,
                     &mut partial,
-                    &buffer,
+                    audio,
                     &lang,
                     &evt_tx,
                 ) {
@@ -311,9 +353,12 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 preferred,
                 auto_stop: stop,
                 silence_seconds: silence,
+                follow_focus: follow,
             } => {
                 listening = true;
                 session_ready = false;
+                follow_focus = follow;
+                segment_at = 0;
                 allowed_langs = detect_langs(&preferred);
                 session_lang = if allowed_langs.len() == 1 {
                     allowed_langs[0].clone()
@@ -369,11 +414,12 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 buffer.extend_from_slice(&chunk);
 
                 if !session_ready && session_lang == "auto" {
-                    let enough = buffer.len() >= 16_000 && speech_seen;
-                    let timeout = started.elapsed().as_secs_f32() > 3.5 && buffer.len() > 8_000;
+                    let audio = segment_audio(&buffer, follow_focus, segment_at);
+                    let enough = audio.len() >= 16_000 && speech_seen;
+                    let timeout = started.elapsed().as_secs_f32() > 3.5 && audio.len() > 8_000;
                     if enough || timeout {
                         let detected = engine
-                            .detect_language(&buffer, &allowed_langs)
+                            .detect_language(audio, &allowed_langs)
                             .map(|(c, _)| models::normalize_lang(&c))
                             .filter(|c| pack_for_lang(c).is_some())
                             .or_else(|| fallback_lang(&allowed_langs))
@@ -388,7 +434,7 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                         match Live::start(&engine, &session_lang) {
                             Ok(mut session) => {
                                 apply_events(
-                                    session.push(&buffer),
+                                    session.push(audio),
                                     &mut committed,
                                     &mut partial,
                                     &evt_tx,
@@ -427,9 +473,10 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
             }
             EngineCmd::Stop => {
                 if listening {
-                    if !session_ready && !buffer.is_empty() {
+                    let audio = segment_audio(&buffer, follow_focus, segment_at);
+                    if !session_ready && !audio.is_empty() {
                         session_lang = engine
-                            .detect_language(&buffer, &allowed_langs)
+                            .detect_language(audio, &allowed_langs)
                             .map(|(c, _)| models::normalize_lang(&c))
                             .filter(|c| pack_for_lang(c).is_some())
                             .or_else(|| fallback_lang(&allowed_langs))
@@ -438,7 +485,7 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                         if ensure_lang_session(&mut engine, &session_lang, &evt_tx).is_ok() {
                             if let Ok(mut session) = Live::start(&engine, &session_lang) {
                                 apply_events(
-                                    session.push(&buffer),
+                                    session.push(audio),
                                     &mut committed,
                                     &mut partial,
                                     &evt_tx,

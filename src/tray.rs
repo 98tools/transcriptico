@@ -16,6 +16,7 @@ pub const ID_AUTOSTOP: u16 = 1003;
 pub const ID_STARTUP: u16 = 1004;
 pub const ID_QUIT: u16 = 1005;
 pub const ID_SETTINGS: u16 = 1006;
+pub const ID_FOLLOW: u16 = 1007;
 
 pub struct Tray {
     hwnd: HWND,
@@ -58,7 +59,7 @@ impl Tray {
         self.added = false;
     }
 
-    pub fn popup(&self, languages: &str, auto_stop: bool, startup: bool) {
+    pub fn popup(&self, languages: &str, auto_stop: bool, startup: bool, follow_focus: bool) {
         unsafe {
             let menu = CreatePopupMenu();
             append(menu, ID_DICTATE, "Dictate    Ctrl+Shift+Space", false);
@@ -69,6 +70,12 @@ impl Tray {
             append(menu, ID_DOWNLOAD_ALL, "Download all language packs", false);
             append(menu, ID_AUTOSTOP, "Stop automatically after a pause", auto_stop);
             append(menu, ID_STARTUP, "Start with Windows", startup);
+            append(
+                menu,
+                ID_FOLLOW,
+                "Type only new speech into each text box",
+                follow_focus,
+            );
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             append(menu, ID_QUIT, "Quit", false);
 

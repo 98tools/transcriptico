@@ -22,6 +22,9 @@ Open **Settings** from the tray icon to:
 - check the languages you speak, for example Arabic, English, and Turkish
 - download only those language packs
 - set how many seconds of silence to wait before dictation stops (1–60)
+- turn on **Type only new speech into each text box I click**
+
+That last option is off by default. With it off, dictation keeps one continuous transcript. With it on, keep speaking while you move between text boxes: each box gets only the speech after you click it, and earlier boxes keep what was already typed.
 
 Language detection starts limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly. The globe button on the dictation popup lifts that limit for the current session when you click it.
 

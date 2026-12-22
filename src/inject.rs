@@ -1,16 +1,43 @@
 use std::thread;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
     VIRTUAL_KEY, VK_BACK, VK_RETURN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, IsWindow, SetForegroundWindow,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+    GUITHREADINFO,
 };
 
 pub fn remember_target() -> HWND {
     unsafe { GetForegroundWindow() }
+}
+
+pub fn focused_target() -> Option<(HWND, HWND)> {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.is_null() || IsWindow(foreground) == 0 {
+            return None;
+        }
+        let mut pid = 0u32;
+        let thread = GetWindowThreadProcessId(foreground, &mut pid);
+        if pid == GetCurrentProcessId() {
+            return None;
+        }
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..std::mem::zeroed()
+        };
+        let focus = if thread != 0 && GetGUIThreadInfo(thread, &mut info) != 0 && !info.hwndFocus.is_null()
+        {
+            info.hwndFocus
+        } else {
+            foreground
+        };
+        Some((foreground, focus))
+    }
 }
 
 pub fn restore_target(hwnd: HWND) {
