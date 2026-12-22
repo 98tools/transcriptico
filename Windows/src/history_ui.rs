@@ -1,8 +1,8 @@
 use crate::history::{self, HistoryEntry};
 use crate::theme::Theme;
 use crate::winutil::{
-    delete_obj, font_regular, font_semibold, hiword, loword, prep_text, screen_size, solid_brush,
-    wide,
+    app_icon, apply_window_icons, delete_obj, font_regular, font_semibold, hiword, loword,
+    prep_text, screen_size, solid_brush, wide, APP_NAME,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
-const CLASS: &str = "TinyDictationHistory";
+const CLASS: &str = "transcripticoHistory";
 const DWMWCP_ROUND: u32 = 2;
 
 pub const WM_HISTORY_COPY: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 13;
@@ -48,6 +48,7 @@ impl HistoryWindow {
                 lpfnWndProc: Some(history_proc),
                 hInstance: hinstance,
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+                hIcon: app_icon(false),
                 lpszClassName: class.as_ptr(),
                 ..std::mem::zeroed()
             };
@@ -75,7 +76,7 @@ impl HistoryWindow {
             let hwnd = CreateWindowExW(
                 0,
                 wide(CLASS).as_ptr(),
-                wide("Dictation History").as_ptr(),
+                wide(&format!("{APP_NAME} History")).as_ptr(),
                 WS_OVERLAPPEDWINDOW,
                 (sw - 640) / 2,
                 (sh - 560) / 2,
@@ -100,6 +101,7 @@ impl HistoryWindow {
             let h = (560.0 * dpi) as i32;
             SetWindowPos(hwnd, std::ptr::null_mut(), (sw - w) / 2, (sh - h) / 2, w, h, SWP_NOZORDER);
             apply_chrome(hwnd, Theme::system().dark);
+            apply_window_icons(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             hwnd

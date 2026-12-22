@@ -32,7 +32,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-const CLASS: &str = "TinyDictationOverlay";
+const CLASS: &str = "transcripticoOverlay";
 const DWMWCP_ROUND: u32 = 2;
 const CF_UNICODETEXT: u32 = 13;
 
@@ -95,7 +95,7 @@ impl Overlay {
             CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED,
                 wide(CLASS).as_ptr(),
-                wide("Tiny Dictation").as_ptr(),
+                wide(crate::winutil::APP_NAME).as_ptr(),
                 WS_POPUP,
                 0,
                 0,

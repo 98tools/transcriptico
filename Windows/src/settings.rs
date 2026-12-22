@@ -2,8 +2,8 @@ use crate::config::Config;
 use crate::models::{self, LANGUAGES};
 use crate::theme::Theme;
 use crate::winutil::{
-    delete_obj, font_regular, font_semibold, hiword, loword, prep_text, solid_brush, wide,
-    work_area,
+    app_icon, apply_window_icons, delete_obj, font_regular, font_semibold, hiword, loword,
+    prep_text, solid_brush, wide, work_area, APP_NAME,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_OVERLAPPEDWINDOW,
 };
 
-const CLASS: &str = "TinyDictationSettings";
+const CLASS: &str = "transcripticoSettings";
 const DWMWCP_ROUND: u32 = 2;
 
 pub const WM_SETTINGS_SAVE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 6;
@@ -63,6 +63,7 @@ impl SettingsWindow {
                 lpfnWndProc: Some(settings_proc),
                 hInstance: hinstance,
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+                hIcon: app_icon(false),
                 lpszClassName: class.as_ptr(),
                 ..std::mem::zeroed()
             };
@@ -83,7 +84,7 @@ impl SettingsWindow {
             let hwnd = CreateWindowExW(
                 0,
                 wide(CLASS).as_ptr(),
-                wide("Tiny Dictation Settings").as_ptr(),
+                wide(&format!("{APP_NAME} Settings")).as_ptr(),
                 WS_OVERLAPPEDWINDOW,
                 area.left + 40,
                 area.top + 40,
@@ -110,6 +111,7 @@ impl SettingsWindow {
                 windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
             );
             apply_chrome(hwnd, Theme::system().dark);
+            apply_window_icons(hwnd);
             fill_from_config(hwnd, config);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);

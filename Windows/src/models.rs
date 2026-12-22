@@ -244,7 +244,7 @@ pub fn download_and_unpack(
 
     let resp = https_agent()?
         .get(&url)
-        .set("User-Agent", "TinyDictation/0.1")
+        .set("User-Agent", "transcriptico/0.1")
         .call()
         .map_err(|e| format!("download {gz_name}: {e}"))?;
     let total = resp

@@ -1,10 +1,14 @@
 [package]
-name = "tiny-dictation"
+name = "transcriptico"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Native Windows speech-to-text popup using Telegram TinyASR and tinylid"
-repository = "https://huggingface.co/TelegramMessenger/TinyASR"
+repository = "https://github.com/98tools/transcriptico"
+build = "build.rs"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies]
 tinyasr = { path = "vendor/tinyasr" }

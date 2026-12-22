@@ -1,4 +1,4 @@
-# Tiny Dictation
+# transcriptico
 
 Native Windows speech-to-text that works in any app. Press a hotkey, speak, and the recognized text is typed into the focused window.
 
@@ -10,7 +10,7 @@ Recognition and language detection run **on-device** with:
 
 ## Use
 
-1. Start `tiny-dictation.exe`. It lives in the system tray.
+1. Start `transcriptico.exe`. It lives in the system tray.
 2. Click into any text field (Notepad, browser, Word, chat, …).
 3. Press **Ctrl+Shift+Space**.
 4. Speak. The popup sits above the taskbar and shows the live text. Finished sentences are typed into the app.
@@ -33,7 +33,7 @@ Both of those typing options are off by default. With neither chosen, dictation 
 
 **Return to the original text box when typing** applies only while the follow-the-text-box option is off. Turn it on if you want dictation to pull focus back to the first text box whenever it types.
 
-**Save dictation history** is off until you turn it on and save Settings. When it is on, Done, a silence stop, Esc, and Cancel keep the dictation text instead of dropping it. Open **History** from the tray, from Settings, or by hovering the popup and clicking the history button. From there you can copy a saved dictation or insert it into the last text box. History is stored in `%LOCALAPPDATA%\TinyDictation\history.json`.
+**Save dictation history** is off until you turn it on and save Settings. When it is on, Done, a silence stop, Esc, and Cancel keep the dictation text instead of dropping it. Open **History** from the tray, from Settings, or by hovering the popup and clicking the history button. From there you can copy a saved dictation or insert it into the last text box. History is stored in `%LOCALAPPDATA%\transcriptico\history.json`.
 
 Language detection starts limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly. The globe button on the dictation popup lifts that limit for the current session when you click it.
 
@@ -49,18 +49,18 @@ git clone --depth 1 --filter=blob:none --sparse https://github.com/dkaraush/tiny
 git -C vendor/tinyasr sparse-checkout set src include
 
 scripts\build-arm64.bat --release
-.\target\release\tiny-dictation.exe
+.\target\release\transcriptico.exe
 ```
 
 Useful commands:
 
 ```powershell
-.\target\release\tiny-dictation.exe --download-models
-.\target\release\tiny-dictation.exe --download-models --all
-.\target\release\tiny-dictation.exe --transcribe sample.wav --lang auto
+.\target\release\transcriptico.exe --download-models
+.\target\release\transcriptico.exe --download-models --all
+.\target\release\transcriptico.exe --transcribe sample.wav --lang auto
 ```
 
-Models are stored in `%LOCALAPPDATA%\TinyDictation\models`.
+Models are stored in `%LOCALAPPDATA%\transcriptico\models`.
 
 ## License
 

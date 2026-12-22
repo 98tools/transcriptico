@@ -24,7 +24,7 @@ use crate::tray::{
     Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_HISTORY, ID_QUIT, ID_SETTINGS,
     ID_STARTUP, WM_TRAY,
 };
-use crate::winutil::wide;
+use crate::winutil::{app_icon, apply_window_icons, wide, APP_NAME};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -58,7 +58,7 @@ pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 const HOTKEY_DICTATE: i32 = 1;
 const HOTKEY_ESC: i32 = 2;
 const TIMER_PUMP: usize = 1;
-const CLASS: &str = "TinyDictationHidden";
+const CLASS: &str = "transcripticoHidden";
 
 pub struct App {
     pub overlay: Overlay,
@@ -102,19 +102,19 @@ fn main() {
         match path {
             Some(p) => match engine::transcribe_file(std::path::Path::new(&p), &lang) {
                 Ok(text) => {
-                    let log = std::env::temp_dir().join("tiny-dictation-last.txt");
+                    let log = std::env::temp_dir().join("transcriptico-last.txt");
                     let _ = std::fs::write(&log, &text);
                     println!("{text}");
                 }
                 Err(e) => {
-                    let log = std::env::temp_dir().join("tiny-dictation-last.txt");
+                    let log = std::env::temp_dir().join("transcriptico-last.txt");
                     let _ = std::fs::write(&log, format!("error: {e}"));
                     eprintln!("error: {e}");
                     std::process::exit(1);
                 }
             },
             None => {
-                eprintln!("usage: tiny-dictation --transcribe file.wav [--lang auto|en|...]");
+                eprintln!("usage: transcriptico --transcribe file.wav [--lang auto|en|...]");
                 std::process::exit(2);
             }
         }
@@ -131,7 +131,7 @@ fn main() {
         let mutex = CreateMutexW(
             std::ptr::null(),
             1,
-            wide("Local\\TinyDictationSingleton").as_ptr(),
+            wide("Local\\transcripticoSingleton").as_ptr(),
         );
         if mutex.is_null() {
             return;
@@ -163,7 +163,7 @@ fn run_gui() {
         let hwnd = CreateWindowExW(
             0,
             wide(CLASS).as_ptr(),
-            wide("Tiny Dictation").as_ptr(),
+            wide(APP_NAME).as_ptr(),
             WS_OVERLAPPED,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -175,6 +175,7 @@ fn run_gui() {
             std::ptr::null(),
         );
         APP_HWND.store(hwnd as isize, Ordering::SeqCst);
+        apply_window_icons(hwnd);
 
         let overlay = Overlay::create(hinstance);
         bind_app(hwnd, std::ptr::null_mut());
@@ -268,6 +269,7 @@ unsafe fn register_hidden(hinstance: windows_sys::Win32::Foundation::HINSTANCE) 
         lpfnWndProc: Some(wnd_proc),
         hInstance: hinstance,
         hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+        hIcon: app_icon(false),
         lpszClassName: class.as_ptr(),
         ..std::mem::zeroed()
     };
@@ -819,7 +821,9 @@ fn apply_startup(enable: bool) {
         if RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) != 0 {
             return;
         }
-        let name = wide("TinyDictation");
+        let name = wide(APP_NAME);
+        let old_name = wide("TinyDictation");
+        let _ = RegDeleteValueW(hkey, old_name.as_ptr());
         if enable {
             if let Ok(exe) = std::env::current_exe() {
                 let value = wide(&exe.to_string_lossy());

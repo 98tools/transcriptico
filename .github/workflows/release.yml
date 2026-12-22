@@ -67,7 +67,7 @@ jobs:
             throw "Release tags must look like v0.1.0, got $tag"
           }
           $version = $tag.Substring(1)
-          $exe = "Windows/target/release/tiny-dictation.exe"
+          $exe = "Windows/target/release/transcriptico.exe"
           if (-not (Test-Path $exe)) {
             throw "Missing $exe"
           }

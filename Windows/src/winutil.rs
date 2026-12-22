@@ -5,9 +5,15 @@ use windows_sys::Win32::Graphics::Gdi::{
     HBRUSH, HFONT, OUT_DEFAULT_PRECIS, TRANSPARENT,
 };
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA,
+    GetSystemMetrics, LoadImageW, SendMessageW, SystemParametersInfoW, HICON, ICON_BIG, ICON_SMALL,
+    IMAGE_ICON, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CYICON, SM_CYSCREEN,
+    SM_CYSMICON, SPI_GETWORKAREA, WM_SETICON,
 };
+
+pub const APP_NAME: &str = "transcriptico";
+const APP_ICON_ID: usize = 1;
 
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -108,3 +114,30 @@ pub fn hiword(v: u32) -> i32 {
 }
 
 pub type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+pub unsafe fn app_icon(small: bool) -> HICON {
+    let (cx, cy) = if small {
+        (SM_CXSMICON, SM_CYSMICON)
+    } else {
+        (SM_CXICON, SM_CYICON)
+    };
+    LoadImageW(
+        GetModuleHandleW(std::ptr::null()),
+        APP_ICON_ID as *const u16,
+        IMAGE_ICON,
+        GetSystemMetrics(cx),
+        GetSystemMetrics(cy),
+        LR_DEFAULTCOLOR,
+    ) as HICON
+}
+
+pub unsafe fn apply_window_icons(hwnd: HWND) {
+    let big = app_icon(false);
+    let small = app_icon(true);
+    if !big.is_null() {
+        SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big as isize);
+    }
+    if !small.is_null() {
+        SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+    }
+}

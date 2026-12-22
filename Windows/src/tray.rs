@@ -1,12 +1,12 @@
-use crate::winutil::wide;
+use crate::winutil::{app_icon, wide, APP_NAME};
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, LoadIconW, SetForegroundWindow,
-    TrackPopupMenu, HMENU, IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN,
-    TPM_LEFTALIGN, TPM_RIGHTBUTTON, WM_APP,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu,
+    HMENU, MF_CHECKED, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
+    WM_APP,
 };
 
 pub const WM_TRAY: u32 = WM_APP + 3;
@@ -37,8 +37,8 @@ impl Tray {
             nid.uID = 1;
             nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
             nid.uCallbackMessage = WM_TRAY;
-            nid.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
-            let tip = wide("Tiny Dictation  •  Ctrl+Shift+Space");
+            nid.hIcon = app_icon(true);
+            let tip = wide(&format!("{APP_NAME}  •  Ctrl+Shift+Space"));
             let n = tip.len().min(nid.szTip.len());
             nid.szTip[..n].copy_from_slice(&tip[..n]);
             Shell_NotifyIconW(NIM_ADD, &nid);

@@ -1,6 +1,6 @@
-# Tiny Dictation features
+# transcriptico features
 
-This file is the source of truth for Tiny Dictation. Every platform build must match the behavior described here, so the Windows, Android, iOS, Linux, Mac, and Web apps stay the same product.
+This file is the source of truth for transcriptico. Every platform build must match the behavior described here, so the Windows, Android, iOS, Linux, Mac, and Web apps stay the same product.
 
 Windows is the finished reference implementation. The other platforms are future builds. Where a platform cannot use the same control, it must provide the equivalent result. Example: Windows types into the focused text box; a phone build must still deliver the same transcript into the field the user is editing.
 
@@ -11,9 +11,9 @@ Status words used below:
 
 ## Product
 
-Tiny Dictation is on-device speech-to-text. The user starts dictation, speaks, and the recognized text is written into the app they are using. Recognition and language detection run locally. Audio is not sent to a server.
+transcriptico is on-device speech-to-text. The user starts dictation, speaks, and the recognized text is written into the app they are using. Recognition and language detection run locally. Audio is not sent to a server.
 
-The Windows app is a tray application named Tiny Dictation. It works with ordinary text fields in other apps, including Notepad, browsers, Word, and chat apps.
+The Windows app is a tray application named transcriptico. It works with ordinary text fields in other apps, including Notepad, browsers, Word, and chat apps.
 
 Only one copy of the app may run at a time. Starting it again while it is already running does nothing.
 
@@ -41,7 +41,7 @@ Language packs are `.tzf.gz` archives. A pack is ready when the unpacked `.tzf` 
 
 `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models`
 
-On Windows they are stored in `%LOCALAPPDATA%\TinyDictation\models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
+On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
 
 ## Languages
 
@@ -257,7 +257,7 @@ Other settings:
 
 Saving requires at least one language. After a successful save, any newly selected language whose pack is missing is downloaded automatically. The status line reports the save, the active languages, and the silence wait, or reports that the missing packs are downloading. Download progress is also shown in Settings.
 
-Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\TinyDictation\config.json`.
+Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`.
 
 Default settings:
 
@@ -292,7 +292,7 @@ Present, and optional.
 - When it is on, the transcript is kept after Done, a silence stop, Esc, Cancel, a move to the next text box in follow mode, or an error.
 - Empty text is not saved. If the newest saved text is identical to the new text, it is not saved again.
 - History keeps the newest 500 dictations. Each entry stores the local time as `YYYY-MM-DD HH:MM` and the full text.
-- On Windows the file is `%LOCALAPPDATA%\TinyDictation\history.json`.
+- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`.
 - History opens from the tray, from Settings, or from the History button on the hovered popup.
 - The History window lists saved dictations, newest first, and shows the full text of the selected entry.
 - **Copy** copies the selected entry.
@@ -304,7 +304,7 @@ Present, and optional.
 
 Present.
 
-The Windows tray icon tooltip is `Tiny Dictation  •  Ctrl+Shift+Space`. Right-click opens:
+The Windows tray icon tooltip is `transcriptico  •  Ctrl+Shift+Space`. Right-click opens:
 
 - Dictate, with the hotkey shown
 - Settings
@@ -322,7 +322,7 @@ Other platforms must expose the same actions from the platform's normal menu, ev
 
 Present on Windows, and required on desktop platforms that have a command line.
 
-- `--transcribe file.wav` transcribes a WAV file and prints the text. `--lang auto` or a language code may be passed. The default language is `auto`. The result is also written to `tiny-dictation-last.txt` in the temporary directory.
+- `--transcribe file.wav` transcribes a WAV file and prints the text. `--lang auto` or a language code may be passed. The default language is `auto`. The result is also written to `transcriptico-last.txt` in the temporary directory.
 - `--download-models` downloads the shared models and the default pack.
 - `--download-models --all` downloads the shared models and every pack.
 
@@ -330,6 +330,7 @@ Present on Windows, and required on desktop platforms that have a command line.
 
 Present.
 
+- The app name is transcriptico, and the app icon is the transcriptico mark.
 - The interface follows the system light or dark theme.
 - Text, muted labels, selected controls, and warnings must stay readable against their backgrounds. Unchecked boxes, selected rows, and timestamps must not use the same color as the surface behind them.
 - The layout must account for display scaling, so controls stay clickable and windows stay inside the usable screen area.

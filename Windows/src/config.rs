@@ -119,7 +119,12 @@ pub fn app_data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("TinyDictation")
+    let dir = base.join("transcriptico");
+    let old = base.join("TinyDictation");
+    if !dir.exists() && old.exists() && std::fs::rename(&old, &dir).is_err() {
+        return old;
+    }
+    dir
 }
 
 pub fn models_dir() -> PathBuf {
