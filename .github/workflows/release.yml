@@ -92,12 +92,137 @@ jobs:
           path: dist/transcriptico-*-windows-${{ matrix.arch }}.exe
           if-no-files-found: error
 
+  build-linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            machine: "Advanced Micro Devices X86-64"
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: AArch64
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            binutils \
+            pkg-config \
+            libasound2-dev \
+            libssl-dev \
+            libdbus-1-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libxcursor-dev \
+            libxinerama-dev \
+            libgl1-mesa-dev \
+            libegl1-mesa-dev
+
+      - name: Fetch TinyASR
+        run: |
+          vendor="Linux/vendor/tinyasr"
+          if [ ! -f "$vendor/Cargo.toml" ]; then
+            git clone --filter=blob:none https://github.com/dkaraush/tinyasr.git "$vendor"
+            git -C "$vendor" checkout 27a9038d667b49350b529dfcadb45c210f98be75
+          fi
+          if [ ! -f "$vendor/Cargo.toml" ] || [ ! -d "$vendor/src" ] || [ ! -d "$vendor/include" ]; then
+            echo "TinyASR sources are missing from $vendor" >&2
+            exit 1
+          fi
+
+      - name: Select the native Rust toolchain
+        run: |
+          if [ "$RUNNER_ARCH" = "ARM64" ]; then
+            host_triple="aarch64-unknown-linux-gnu"
+          else
+            host_triple="x86_64-unknown-linux-gnu"
+          fi
+          rustup toolchain install "stable-$host_triple" --profile minimal
+          rustup default "stable-$host_triple"
+          rustc -vV
+          reported="$(rustc -vV | sed -n 's/^host: //p')"
+          if [ "$reported" != "$host_triple" ]; then
+            echo "Rust host is $reported, expected host: $host_triple" >&2
+            exit 1
+          fi
+
+      - name: Build the release executable
+        working-directory: Linux
+        run: cargo build --release --locked
+
+      - name: Stage the release file
+        env:
+          ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tags must look like v0.1.0, got $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          bin="Linux/target/release/transcriptico"
+          icon="Linux/assets/transcriptico-icon-256.png"
+          if [ ! -x "$bin" ]; then
+            echo "Missing $bin" >&2
+            exit 1
+          fi
+          if [ ! -f "$icon" ]; then
+            echo "Missing $icon" >&2
+            exit 1
+          fi
+
+          file "$bin"
+          reported="$(readelf -h "$bin" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')"
+          if [ "$reported" != "$MACHINE" ]; then
+            echo "$bin has ELF machine $reported, expected $MACHINE for $ARCH" >&2
+            exit 1
+          fi
+
+          set +e
+          "$bin" --transcribe
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "$bin --transcribe exited $status, expected 2" >&2
+            exit 1
+          fi
+
+          mkdir -p dist/stage
+          cp "$bin" dist/stage/transcriptico
+          cp "$icon" dist/stage/transcriptico-icon-256.png
+          chmod +x dist/stage/transcriptico
+          asset="dist/transcriptico-${version}-linux-${ARCH}.tar.gz"
+          tar -C dist/stage -czf "$asset" transcriptico transcriptico-icon-256.png
+          echo "Staged $asset ($(stat -c%s "$asset") bytes, ELF machine $reported)"
+
+      - name: Upload the release file
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/transcriptico-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
-    needs: build-windows
+    needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - name: Download the Windows builds
+      - name: Download the builds
         uses: actions/download-artifact@v4
         with:
           path: dist
@@ -109,14 +234,19 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
-          x64="dist/transcriptico-${version}-windows-x64.exe"
-          arm64="dist/transcriptico-${version}-windows-arm64.exe"
-          test -f "$x64"
-          test -f "$arm64"
+          windows_x64="dist/transcriptico-${version}-windows-x64.exe"
+          windows_arm64="dist/transcriptico-${version}-windows-arm64.exe"
+          linux_x64="dist/transcriptico-${version}-linux-x64.tar.gz"
+          linux_arm64="dist/transcriptico-${version}-linux-arm64.tar.gz"
+          test -f "$windows_x64"
+          test -f "$windows_arm64"
+          test -f "$linux_x64"
+          test -f "$linux_arm64"
+          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$x64" "$arm64" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" "$x64" "$arm64" \
+            gh release create "$TAG" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --title "$TAG" \
               --generate-notes
