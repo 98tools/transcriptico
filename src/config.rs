@@ -25,8 +25,9 @@ pub struct Config {
     /// When true, each newly focused text box receives only the speech after that click.
     #[serde(default)]
     pub follow_focus: bool,
-    /// Bring the original text box back before typing. Ignored while `follow_focus` is on.
-    #[serde(default = "default_true")]
+    /// Bring the original text box back before typing. Off unless chosen.
+    /// Ignored while `follow_focus` is on.
+    #[serde(default)]
     pub refocus_target: bool,
 }
 
@@ -46,7 +47,7 @@ impl Default for Config {
             silence_seconds: 3.0,
             start_with_windows: false,
             follow_focus: false,
-            refocus_target: true,
+            refocus_target: false,
         }
     }
 }

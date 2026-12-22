@@ -73,6 +73,7 @@ pub struct App {
     ready: bool,
     last_commit_len: usize,
     pending_insert: String,
+    session_text: String,
     settings_hwnd: HWND,
 }
 
@@ -189,11 +190,12 @@ fn run_gui() {
             target: std::ptr::null_mut(),
             focus_key: None,
             follow_focus: false,
-            refocus_target: true,
+            refocus_target: false,
             dictating: false,
             ready: false,
             last_commit_len: 0,
             pending_insert: String::new(),
+            session_text: String::new(),
             settings_hwnd: std::ptr::null_mut(),
         });
         let app_ptr = Box::into_raw(app);
@@ -286,8 +288,8 @@ unsafe extern "system" fn wnd_proc(
             0
         }
         WM_TIMER => {
-            pump_events(app);
             follow_focused_box(app);
+            pump_events(app);
             0
         }
         WM_OVERLAY_DONE => {
@@ -400,6 +402,7 @@ fn start_dictate(app: &mut App) {
     app.dictating = true;
     app.last_commit_len = 0;
     app.pending_insert.clear();
+    app.session_text.clear();
     app.overlay.state.status = "Listening…".into();
     app.overlay.state.transcript.clear();
     app.overlay.state.language = app.config.preferred_label();
@@ -438,7 +441,11 @@ fn start_dictate(app: &mut App) {
 }
 
 fn follow_focused_box(app: &mut App) {
-    if !app.dictating || !app.follow_focus {
+    if !app.dictating {
+        return;
+    }
+    // With return-to-original on, typing stays in the first box.
+    if !app.follow_focus && app.refocus_target {
         return;
     }
     let Some(next) = inject::focused_target() else {
@@ -449,10 +456,21 @@ fn follow_focused_box(app: &mut App) {
     }
     app.focus_key = Some(next);
     app.target = next.0;
+    if app.follow_focus {
+        app.pending_insert.clear();
+        app.session_text.clear();
+        app.overlay.state.transcript.clear();
+        app.overlay.refresh();
+        let _ = app.cmd_tx.send(EngineCmd::NewFocus);
+        return;
+    }
+    // Neither option: keep the whole sentence and write it into the new box too.
     app.pending_insert.clear();
-    app.overlay.state.transcript.clear();
-    app.overlay.refresh();
-    let _ = app.cmd_tx.send(EngineCmd::NewFocus);
+    if !app.session_text.is_empty() {
+        inject::type_text(&app.session_text);
+        app.pending_insert = app.session_text.clone();
+        app.last_commit_len = app.pending_insert.len();
+    }
 }
 
 fn dictation_languages(config: &Config) -> Vec<(String, String)> {
@@ -612,15 +630,18 @@ fn pump_events(app: &mut App) {
             }
             EngineEvt::Commit(piece) => {
                 if !piece.is_empty() {
+                    follow_focused_box(app);
                     if app.refocus_target {
                         inject::restore_target(app.target);
                     }
                     inject::type_text(&piece);
                     app.pending_insert.push_str(&piece);
+                    app.session_text.push_str(&piece);
                     app.last_commit_len = app.pending_insert.len();
                 }
             }
             EngineEvt::ReplaceAll { text } => {
+                follow_focused_box(app);
                 if app.refocus_target {
                     inject::restore_target(app.target);
                 }
@@ -628,7 +649,8 @@ fn pump_events(app: &mut App) {
                 if !text.is_empty() {
                     inject::type_text(&text);
                 }
-                app.pending_insert = text;
+                app.pending_insert = text.clone();
+                app.session_text = text;
                 app.last_commit_len = app.pending_insert.len();
             }
             EngineEvt::Language { code, name } => {
@@ -639,26 +661,20 @@ fn pump_events(app: &mut App) {
             EngineEvt::Finished { text } => {
                 app.capture_running.store(false, Ordering::SeqCst);
                 app._capture = None;
-                app.dictating = false;
                 unsafe {
                     UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
                 }
                 // Insert anything that never arrived as a live commit.
                 // Follow mode types only the current box, so never replay the whole session.
-                if !app.follow_focus
-                    && app.pending_insert.trim().is_empty()
-                    && !text.trim().is_empty()
-                {
+                if app.pending_insert.trim().is_empty() && !text.trim().is_empty() {
+                    follow_focused_box(app);
                     if app.refocus_target {
                         inject::restore_target(app.target);
                     }
                     inject::type_text(text.trim());
-                } else if app.follow_focus
-                    && app.pending_insert.trim().is_empty()
-                    && !text.trim().is_empty()
-                {
-                    inject::type_text(text.trim());
+                    app.session_text = text.trim().to_string();
                 }
+                app.dictating = false;
                 app.overlay.hide();
             }
             EngineEvt::Cancelled => {
