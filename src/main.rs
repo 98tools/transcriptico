@@ -6,6 +6,7 @@ mod engine;
 mod inject;
 mod models;
 mod overlay;
+mod settings;
 mod theme;
 mod tray;
 mod wav;
@@ -14,11 +15,10 @@ mod winutil;
 use crate::audio::start_capture;
 use crate::config::Config;
 use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
-use crate::models::LANGUAGES;
 use crate::overlay::{bind_app, Overlay, OverlayMode};
+use crate::settings::{SettingsWindow, WM_SETTINGS_DOWNLOAD, WM_SETTINGS_SAVE};
 use crate::tray::{
-    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_LANG_AUTO, ID_LANG_BASE, ID_QUIT, ID_STARTUP,
-    WM_TRAY,
+    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_QUIT, ID_SETTINGS, ID_STARTUP, WM_TRAY,
 };
 use crate::winutil::wide;
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -65,6 +65,7 @@ pub struct App {
     ready: bool,
     last_commit_len: usize,
     pending_insert: String,
+    settings_hwnd: HWND,
 }
 
 fn main() {
@@ -139,6 +140,7 @@ fn run_gui() {
     unsafe {
         let hinstance = GetModuleHandleW(std::ptr::null());
         Overlay::register(hinstance);
+        SettingsWindow::register();
         register_hidden(hinstance);
 
         let hwnd = CreateWindowExW(
@@ -181,6 +183,7 @@ fn run_gui() {
             ready: false,
             last_commit_len: 0,
             pending_insert: String::new(),
+            settings_hwnd: std::ptr::null_mut(),
         });
         let app_ptr = Box::into_raw(app);
         bind_app(hwnd, app_ptr);
@@ -195,7 +198,7 @@ fn run_gui() {
         );
         SetTimer(hwnd, TIMER_PUMP, 30, None);
 
-        if !models::shared_ready() || !models::pack_ready(models::default_pack_for_ui()) {
+        if needs_setup(&(*app_ptr).config) {
             (*app_ptr).overlay.state.status = "Preparing models…".into();
             (*app_ptr).overlay.show(OverlayMode::Setup);
         }
@@ -286,7 +289,7 @@ unsafe extern "system" fn wnd_proc(
         WM_TRAY => {
             if lparam as u32 == WM_RBUTTONUP || lparam as u32 == 0x007B {
                 app.tray.popup(
-                    &app.config.language,
+                    &app.config.preferred_label(),
                     app.config.auto_stop,
                     app.config.start_with_windows,
                 );
@@ -297,6 +300,14 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_COMMAND => {
             handle_command(app, (wparam as u32 & 0xFFFF) as u16);
+            0
+        }
+        WM_SETTINGS_SAVE => {
+            save_settings(app, wparam as HWND);
+            0
+        }
+        WM_SETTINGS_DOWNLOAD => {
+            download_checked(app, wparam as HWND);
             0
         }
         WM_DESTROY => {
@@ -310,9 +321,8 @@ unsafe extern "system" fn wnd_proc(
 fn handle_command(app: &mut App, id: u16) {
     match id {
         ID_DICTATE => toggle_dictate(app),
-        ID_LANG_AUTO => {
-            app.config.language = "auto".into();
-            app.config.save();
+        ID_SETTINGS => {
+            app.settings_hwnd = SettingsWindow::open(app.settings_hwnd, &app.config);
         }
         ID_DOWNLOAD_ALL => {
             app.overlay.state.status = "Downloading all language packs…".into();
@@ -331,18 +341,6 @@ fn handle_command(app: &mut App, id: u16) {
         ID_QUIT => unsafe {
             PostQuitMessage(0);
         },
-        other if other >= ID_LANG_BASE => {
-            let idx = (other - ID_LANG_BASE) as usize;
-            if let Some((code, _, pack)) = LANGUAGES.get(idx) {
-                app.config.language = (*code).into();
-                app.config.save();
-                if !models::pack_ready(pack) {
-                    app.overlay.state.status = format!("Downloading {pack}…");
-                    app.overlay.show(OverlayMode::Setup);
-                    let _ = app.cmd_tx.send(EngineCmd::DownloadPack((*pack).into()));
-                }
-            }
-        }
         _ => {}
     }
 }
@@ -368,11 +366,7 @@ fn start_dictate(app: &mut App) {
     app.pending_insert.clear();
     app.overlay.state.status = "Listening…".into();
     app.overlay.state.transcript.clear();
-    app.overlay.state.language = if app.config.language == "auto" {
-        "Auto".into()
-    } else {
-        models::language_name(&app.config.language)
-    };
+    app.overlay.state.language = app.config.preferred_label();
     app.overlay.state.progress = None;
     app.overlay.show(OverlayMode::Listening);
     unsafe {
@@ -394,8 +388,9 @@ fn start_dictate(app: &mut App) {
         }
     }
     let _ = app.cmd_tx.send(EngineCmd::Start {
-        language: app.config.language.clone(),
+        preferred: app.config.preferred_languages.clone(),
         auto_stop: app.config.auto_stop,
+        silence_seconds: app.config.silence_seconds,
     });
 }
 
@@ -427,11 +422,18 @@ fn pump_events(app: &mut App) {
         match evt {
             EngineEvt::Ready => {
                 app.ready = true;
+                SettingsWindow::refresh_status(app.settings_hwnd);
+                if SettingsWindow::is_open(app.settings_hwnd) {
+                    SettingsWindow::set_status(app.settings_hwnd, "Language packs are up to date.");
+                }
                 if app.overlay.state.mode == OverlayMode::Setup && !app.dictating {
                     app.overlay.hide();
                 }
             }
             EngineEvt::Status(s) => {
+                if SettingsWindow::is_open(app.settings_hwnd) {
+                    SettingsWindow::set_status(app.settings_hwnd, &s);
+                }
                 app.overlay.state.status = s;
                 if matches!(
                     app.overlay.state.mode,
@@ -441,13 +443,26 @@ fn pump_events(app: &mut App) {
                 }
             }
             EngineEvt::Download { label, got, total } => {
+                let progress = match total {
+                    Some(t) => format!(
+                        "Downloading {label}: {:.1} / {:.1} MB",
+                        got as f32 / 1e6,
+                        t as f32 / 1e6
+                    ),
+                    None => format!("Downloading {label}: {:.1} MB", got as f32 / 1e6),
+                };
+                if SettingsWindow::is_open(app.settings_hwnd) {
+                    SettingsWindow::set_status(app.settings_hwnd, &progress);
+                }
                 app.overlay.state.status = format!("Downloading {label}");
                 app.overlay.state.progress = total.map(|t| got as f32 / t.max(1) as f32);
                 app.overlay.state.transcript = match total {
                     Some(t) => format!("{:.1} / {:.1} MB", got as f32 / 1e6, t as f32 / 1e6),
                     None => format!("{:.1} MB", got as f32 / 1e6),
                 };
-                app.overlay.show(OverlayMode::Setup);
+                if !SettingsWindow::is_open(app.settings_hwnd) {
+                    app.overlay.show(OverlayMode::Setup);
+                }
             }
             EngineEvt::Level(v) => {
                 if app.dictating {
@@ -493,11 +508,78 @@ fn pump_events(app: &mut App) {
                 app.capture_running.store(false, Ordering::SeqCst);
                 app._capture = None;
                 app.dictating = false;
+                if SettingsWindow::is_open(app.settings_hwnd) {
+                    SettingsWindow::set_status(app.settings_hwnd, &e);
+                }
                 app.overlay.state.status = e;
                 app.overlay.show(OverlayMode::Error);
             }
         }
     }
+}
+
+fn needs_setup(config: &Config) -> bool {
+    if !models::shared_ready() {
+        return true;
+    }
+    let langs = if config.preferred_languages.is_empty() {
+        vec!["en".to_string()]
+    } else {
+        config.preferred_languages.clone()
+    };
+    models::packs_for_langs(&langs)
+        .iter()
+        .any(|pack| !models::pack_ready(pack))
+}
+
+fn save_settings(app: &mut App, hwnd: HWND) {
+    if !SettingsWindow::is_open(hwnd) {
+        return;
+    }
+    let mut cfg = SettingsWindow::read_config(hwnd, &app.config);
+    if cfg.preferred_languages.is_empty() {
+        SettingsWindow::set_status(hwnd, "Check at least one language.");
+        return;
+    }
+    cfg.normalize();
+    cfg.save();
+    apply_startup(cfg.start_with_windows);
+    let missing: Vec<String> = models::packs_for_langs(&cfg.preferred_languages)
+        .into_iter()
+        .filter(|pack| !models::pack_ready(pack))
+        .collect();
+    app.config = cfg;
+    app.settings_hwnd = hwnd;
+    if missing.is_empty() {
+        SettingsWindow::set_status(
+            hwnd,
+            &format!(
+                "Saved. Detecting among {}. Silence wait: {:.0}s.",
+                app.config.preferred_label(),
+                app.config.silence_seconds
+            ),
+        );
+        if !app.ready {
+            let _ = app.cmd_tx.send(EngineCmd::Prepare);
+        }
+    } else {
+        SettingsWindow::set_status(hwnd, "Saved. Downloading missing language packs…");
+        let _ = app.cmd_tx.send(EngineCmd::DownloadPacks(missing));
+    }
+}
+
+fn download_checked(app: &mut App, hwnd: HWND) {
+    if !SettingsWindow::is_open(hwnd) {
+        return;
+    }
+    app.settings_hwnd = hwnd;
+    let packs = SettingsWindow::checked_packs(hwnd);
+    if packs.is_empty() {
+        SettingsWindow::set_status(hwnd, "Check at least one language to download.");
+        return;
+    }
+    SettingsWindow::set_status(hwnd, "Downloading checked language packs…");
+    let _ = app.cmd_tx.send(EngineCmd::DownloadPacks(packs));
 }
 
 fn apply_startup(enable: bool) {

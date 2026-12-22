@@ -16,9 +16,15 @@ Recognition and language detection run **on-device** with:
 4. Speak. Live text appears in the popup; finished sentences are typed into the app.
 5. Pause, click **Done**, or press the hotkey again to finish. **Esc** cancels.
 
-The tray menu can pin a language, download every TinyASR pack, enable auto-stop after a pause, and start the app with Windows.
+Open **Settings** from the tray icon to:
 
-On first launch the app downloads the shared models plus the English/Russian/Ukrainian pack from Hugging Face. Other languages download when they are detected or selected.
+- check the languages you speak, for example Arabic, English, and Turkish
+- download only those language packs
+- set how many seconds of silence to wait before dictation stops (1–60)
+
+Language detection is limited to the checked languages, so it is much less likely to pick the wrong one. If only one language is checked, that language is used directly.
+
+On first launch the app downloads the shared models plus the packs for your preferred languages. English is the default until you change Settings.
 
 ## Build
 

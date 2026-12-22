@@ -1,22 +1,23 @@
 use crate::config::Config;
 use crate::models::{self, LANGUAGES};
-use crate::winutil::{screen_size, wide};
+use crate::winutil::{hiword, screen_size, wide};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{CreateFontW, DEFAULT_CHARSET, FW_NORMAL};
+use windows_sys::Win32::Graphics::Gdi::{CreateFontW, COLOR_WINDOW, DEFAULT_CHARSET, FW_NORMAL};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, INITCOMMONCONTROLSEX,
-    LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVITEMW, LVM_GETITEMSTATE, LVM_INSERTCOLUMNW,
-    LVM_INSERTITEMW, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVS_EX_CHECKBOXES, LVS_EX_FULLROWSELECT,
-    LVS_REPORT, LVM_SETEXTENDEDLISTVIEWSTYLE, LVIS_STATEIMAGEMASK, TBS_AUTOTICKS, TBM_GETPOS,
-    TBM_SETPOS, TBM_SETRANGE, TRACKBAR_CLASSW, WC_LISTVIEWW,
+    InitCommonControlsEx, BST_CHECKED, ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, INITCOMMONCONTROLSEX,
+    LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_TEXT, LVITEMW, LVM_DELETEALLITEMS, LVM_GETITEMSTATE,
+    LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVS_EX_CHECKBOXES,
+    LVS_EX_FULLROWSELECT, LVS_REPORT, LVM_SETEXTENDEDLISTVIEWSTYLE, LVIS_STATEIMAGEMASK,
+    TBS_AUTOTICKS, TBM_SETPOS, TBM_SETRANGE, TRACKBAR_CLASSW, WC_LISTVIEWW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetDlgItem, GetWindowTextW, LoadCursorW,
-    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, BM_GETCHECK,
-    BM_SETCHECK, BS_AUTOCHECKBOX, BST_CHECKED, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_NUMBER,
-    HMENU, IDC_ARROW, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_HSCROLL, WS_BORDER, WS_CHILD,
-    WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetDlgItem, GetWindowTextW, IsWindow,
+    LoadCursorW, PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowTextW,
+    ShowWindow, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
+    ES_AUTOHSCROLL, ES_NUMBER, HMENU, IDC_ARROW, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_HSCROLL,
+    WM_SETFONT, WS_BORDER, WS_CHILD, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    WNDCLASSW,
 };
 
 const CLASS: &str = "TinyDictationSettings";
@@ -30,13 +31,10 @@ const IDC_SLIDER: i32 = 2007;
 const IDC_SECONDS: i32 = 2008;
 const IDC_STATUS: i32 = 2009;
 const IDC_HINT: i32 = 2010;
+const TBM_GETPOS: u32 = 1024;
 
 pub const WM_SETTINGS_SAVE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 6;
 pub const WM_SETTINGS_DOWNLOAD: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 7;
-
-pub struct SettingsWindow {
-    pub hwnd: HWND,
-}
 
 impl SettingsWindow {
     pub fn register() {
@@ -53,7 +51,7 @@ impl SettingsWindow {
                 lpfnWndProc: Some(settings_proc),
                 hInstance: hinstance,
                 hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-                hbrBackground: (windows_sys::Win32::Graphics::Gdi::COLOR_WINDOW + 1) as _,
+                hbrBackground: (COLOR_WINDOW as usize + 1) as _,
                 lpszClassName: class.as_ptr(),
                 ..std::mem::zeroed()
             };
@@ -63,9 +61,7 @@ impl SettingsWindow {
 
     pub fn open(existing: HWND, config: &Config) -> HWND {
         unsafe {
-            if !existing.is_null()
-                && windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(existing) != 0
-            {
+            if !existing.is_null() && IsWindow(existing) != 0 {
                 ShowWindow(existing, SW_SHOW);
                 SetForegroundWindow(existing);
                 fill_from_config(existing, config);
@@ -73,8 +69,8 @@ impl SettingsWindow {
             }
             let hinstance = GetModuleHandleW(std::ptr::null());
             let (sw, sh) = screen_size();
-            let w = 680;
-            let h = 640;
+            let w = 700;
+            let h = 760;
             let hwnd = CreateWindowExW(
                 0,
                 wide(CLASS).as_ptr(),
@@ -97,15 +93,18 @@ impl SettingsWindow {
         }
     }
 
+    pub fn is_open(hwnd: HWND) -> bool {
+        !hwnd.is_null() && unsafe { IsWindow(hwnd) != 0 }
+    }
+
     pub fn refresh_status(hwnd: HWND) {
-        if hwnd.is_null() {
-            return;
+        if Self::is_open(hwnd) {
+            unsafe { refresh_list_status(hwnd) }
         }
-        unsafe { refresh_list_status(hwnd) }
     }
 
     pub fn set_status(hwnd: HWND, text: &str) {
-        if hwnd.is_null() {
+        if !Self::is_open(hwnd) {
             return;
         }
         unsafe {
@@ -140,6 +139,8 @@ impl SettingsWindow {
     }
 }
 
+pub struct SettingsWindow;
+
 unsafe fn build_controls(hwnd: HWND) {
     let hinstance = GetModuleHandleW(std::ptr::null());
     let font = CreateFontW(
@@ -162,10 +163,10 @@ unsafe fn build_controls(hwnd: HWND) {
     create_child(
         hwnd,
         "STATIC",
-        "Check the languages you speak. Detection will only choose among those.",
+        "Check the languages you speak. Detection only chooses among these.",
         16,
         14,
-        630,
+        650,
         22,
         IDC_HINT,
         0,
@@ -178,8 +179,8 @@ unsafe fn build_controls(hwnd: HWND) {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT,
         16,
         42,
-        632,
-        360,
+        652,
+        390,
         hwnd,
         IDC_LIST as HMENU,
         hinstance,
@@ -191,18 +192,18 @@ unsafe fn build_controls(hwnd: HWND) {
         0,
         (LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT) as isize,
     );
-    insert_column(list, 0, "Language", 220);
+    insert_column(list, 0, "Language", 230);
     insert_column(list, 1, "Code", 80);
-    insert_column(list, 2, "Model pack", 160);
+    insert_column(list, 2, "Model pack", 170);
     insert_column(list, 3, "Status", 140);
-    SendMessageW(list, 0x0030, font as usize, 1); // WM_SETFONT
+    SendMessageW(list, WM_SETFONT, font as usize, 1);
 
     create_child(
         hwnd,
         "BUTTON",
         "Download checked languages",
         16,
-        412,
+        444,
         230,
         30,
         IDC_DOWNLOAD,
@@ -214,7 +215,7 @@ unsafe fn build_controls(hwnd: HWND) {
         "BUTTON",
         "Stop automatically after silence",
         16,
-        456,
+        488,
         280,
         24,
         IDC_AUTOSTOP,
@@ -226,8 +227,8 @@ unsafe fn build_controls(hwnd: HWND) {
         "STATIC",
         "Wait this many seconds after I stop talking:",
         16,
-        488,
-        320,
+        520,
+        340,
         22,
         0,
         0,
@@ -239,8 +240,8 @@ unsafe fn build_controls(hwnd: HWND) {
         wide("").as_ptr(),
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TBS_AUTOTICKS,
         16,
-        512,
-        420,
+        544,
+        430,
         32,
         hwnd,
         IDC_SLIDER as HMENU,
@@ -252,45 +253,34 @@ unsafe fn build_controls(hwnd: HWND) {
         hwnd,
         "EDIT",
         "3",
-        450,
-        512,
+        460,
+        546,
         50,
         26,
         IDC_SECONDS,
         (ES_NUMBER | ES_AUTOHSCROLL) as u32 | WS_TABSTOP | WS_BORDER,
         font,
     );
-    create_child(hwnd, "STATIC", "sec", 506, 516, 40, 22, 0, 0, font);
+    create_child(hwnd, "STATIC", "sec", 516, 550, 40, 22, 0, 0, font);
     create_child(
         hwnd,
         "BUTTON",
         "Start with Windows",
         16,
-        552,
+        586,
         200,
         24,
         IDC_STARTUP,
         BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
         font,
     );
-    create_child(
-        hwnd,
-        "STATIC",
-        "",
-        16,
-        580,
-        420,
-        22,
-        IDC_STATUS,
-        0,
-        font,
-    );
+    create_child(hwnd, "STATIC", "", 16, 618, 652, 28, IDC_STATUS, 0, font);
     create_child(
         hwnd,
         "BUTTON",
         "Save",
-        456,
-        548,
+        476,
+        656,
         90,
         32,
         IDC_SAVE,
@@ -301,8 +291,8 @@ unsafe fn build_controls(hwnd: HWND) {
         hwnd,
         "BUTTON",
         "Close",
-        556,
-        548,
+        576,
+        656,
         90,
         32,
         IDC_CLOSE,
@@ -337,7 +327,7 @@ unsafe fn create_child(
         GetModuleHandleW(std::ptr::null()),
         std::ptr::null(),
     );
-    SendMessageW(hwnd, 0x0030, font as usize, 1);
+    SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
     hwnd
 }
 
@@ -359,7 +349,7 @@ unsafe fn insert_column(list: HWND, index: i32, title: &str, width: i32) {
 
 unsafe fn fill_from_config(hwnd: HWND, config: &Config) {
     let list = GetDlgItem(hwnd, IDC_LIST);
-    SendMessageW(list, 0x1009, 0, 0); // LVM_DELETEALLITEMS
+    SendMessageW(list, LVM_DELETEALLITEMS, 0, 0);
     for (i, (code, name, pack)) in LANGUAGES.iter().enumerate() {
         let mut name_w = wide(name);
         let mut item = LVITEMW {
@@ -443,7 +433,7 @@ unsafe fn is_item_checked(list: HWND, item: i32) -> bool {
         item as usize,
         LVIS_STATEIMAGEMASK as isize,
     );
-    ((state >> 12) - 1) != 0
+    ((state as u32 & LVIS_STATEIMAGEMASK) >> 12) == 2
 }
 
 unsafe fn checked_languages(hwnd: HWND) -> Vec<String> {
@@ -501,28 +491,19 @@ unsafe extern "system" fn settings_proc(
         }
         WM_COMMAND => {
             let id = (wparam as u32 & 0xFFFF) as i32;
+            let notify = hiword(wparam as u32) as u32;
             let parent = crate::APP_HWND.load(std::sync::atomic::Ordering::SeqCst) as HWND;
             match id {
                 IDC_SAVE => {
-                    windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        parent,
-                        WM_SETTINGS_SAVE,
-                        hwnd as usize,
-                        0,
-                    );
+                    PostMessageW(parent, WM_SETTINGS_SAVE, hwnd as usize, 0);
                 }
                 IDC_DOWNLOAD => {
-                    windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        parent,
-                        WM_SETTINGS_DOWNLOAD,
-                        hwnd as usize,
-                        0,
-                    );
+                    PostMessageW(parent, WM_SETTINGS_DOWNLOAD, hwnd as usize, 0);
                 }
                 IDC_CLOSE => {
                     DestroyWindow(hwnd);
                 }
-                IDC_SECONDS => {
+                IDC_SECONDS if notify == EN_CHANGE => {
                     let secs = read_seconds(hwnd).round() as i32;
                     SendMessageW(GetDlgItem(hwnd, IDC_SLIDER), TBM_SETPOS, 1, secs as isize);
                 }

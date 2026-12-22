@@ -11,11 +11,16 @@ use tinyasr::{Event, Models, Options, Session, Word};
 #[derive(Debug)]
 pub enum EngineCmd {
     Prepare,
-    Start { language: String, auto_stop: bool },
+    Start {
+        preferred: Vec<String>,
+        auto_stop: bool,
+        silence_seconds: f32,
+    },
     Audio(Vec<f32>),
     Stop,
     Cancel,
     DownloadPack(String),
+    DownloadPacks(Vec<String>),
     DownloadAll,
     Shutdown,
 }
@@ -96,20 +101,49 @@ impl Engine {
         Ok(())
     }
 
-    fn detect_language(&self, audio: &[f32]) -> Option<(String, f32)> {
+    fn detect_language(&self, audio: &[f32], allowed: &[String]) -> Option<(String, f32)> {
         let lid = self.lid.as_ref()?;
         let speech = lid.speech(audio).unwrap_or_else(|| audio.to_vec());
         if speech.len() < 16_000 / 4 {
             return None;
         }
-        let probs = lid.predict_parallel(&speech, Mode::Fast);
-        let top = lid.top(&probs, 3);
-        let (code, _) = top.first().copied()?;
-        if code == "other" || code == "nospeech" {
-            return top.get(1).map(|(c, p)| (c.to_string(), *p));
+        let mut probs = lid.predict_parallel(&speech, Mode::Fast);
+        if !allowed.is_empty() {
+            let refs: Vec<&str> = allowed.iter().map(|s| s.as_str()).collect();
+            probs = lid.restrict(&probs, &refs);
         }
-        Some((code.to_string(), top[0].1))
+        for (code, prob) in lid.top(&probs, 8) {
+            let lang = models::normalize_lang(code);
+            if lang == "other" || lang == "nospeech" {
+                continue;
+            }
+            if pack_for_lang(&lang).is_none() {
+                continue;
+            }
+            if !allowed.is_empty() && !allowed.iter().any(|a| a == &lang) {
+                continue;
+            }
+            return Some((lang, prob));
+        }
+        fallback_lang(allowed).map(|lang| (lang, 0.0))
     }
+}
+
+fn detect_langs(preferred: &[String]) -> Vec<String> {
+    if preferred.is_empty() {
+        models::downloaded_languages()
+    } else {
+        preferred.to_vec()
+    }
+}
+
+fn fallback_lang(allowed: &[String]) -> Option<String> {
+    allowed
+        .iter()
+        .find(|lang| pack_for_lang(lang).is_some_and(|pack| pack_ready(pack)))
+        .cloned()
+        .or_else(|| allowed.first().cloned())
+        .or_else(|| Some("en".into()))
 }
 
 /// Session borrows Models. Both live in this holder; Models is boxed and never moved after the
@@ -157,7 +191,9 @@ impl Live {
 fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
     let mut engine = Engine::new();
     let mut session_lang = String::from("auto");
+    let mut allowed_langs: Vec<String> = Vec::new();
     let mut auto_stop = true;
+    let mut silence_seconds = 3.0f32;
     let mut listening = false;
     let mut buffer: Vec<f32> = Vec::new();
     let mut session_ready = false;
@@ -183,6 +219,14 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     let _ = evt_tx.send(EngineEvt::Ready);
                 }
             }
+            EngineCmd::DownloadPacks(packs) => {
+                if let Err(e) = download_packs(&packs, &evt_tx) {
+                    let _ = evt_tx.send(EngineEvt::Error(e));
+                } else {
+                    let _ = evt_tx.send(EngineEvt::Status("Selected language packs downloaded".into()));
+                    let _ = evt_tx.send(EngineEvt::Ready);
+                }
+            }
             EngineCmd::DownloadAll => {
                 if let Err(e) = download_all(&evt_tx) {
                     let _ = evt_tx.send(EngineEvt::Error(e));
@@ -191,13 +235,20 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 }
             }
             EngineCmd::Start {
-                language,
+                preferred,
                 auto_stop: stop,
+                silence_seconds: silence,
             } => {
                 listening = true;
                 session_ready = false;
-                session_lang = language;
+                allowed_langs = detect_langs(&preferred);
+                session_lang = if allowed_langs.len() == 1 {
+                    allowed_langs[0].clone()
+                } else {
+                    "auto".into()
+                };
                 auto_stop = stop;
+                silence_seconds = silence.clamp(1.0, 60.0);
                 buffer.clear();
                 committed.clear();
                 partial.clear();
@@ -249,9 +300,10 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                     let timeout = started.elapsed().as_secs_f32() > 3.5 && buffer.len() > 8_000;
                     if enough || timeout {
                         let detected = engine
-                            .detect_language(&buffer)
+                            .detect_language(&buffer, &allowed_langs)
                             .map(|(c, _)| models::normalize_lang(&c))
                             .filter(|c| pack_for_lang(c).is_some())
+                            .or_else(|| fallback_lang(&allowed_langs))
                             .unwrap_or_else(|| "en".into());
                         session_lang = detected;
                         emit_lang(&evt_tx, &session_lang);
@@ -288,7 +340,7 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 if auto_stop
                     && speech_seen
                     && session_ready
-                    && last_voice.elapsed().as_secs_f32() > 1.8
+                    && last_voice.elapsed().as_secs_f32() > silence_seconds
                     && started.elapsed().as_secs_f32() > 1.2
                 {
                     finish_live(
@@ -304,9 +356,10 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 if listening {
                     if !session_ready && !buffer.is_empty() {
                         session_lang = engine
-                            .detect_language(&buffer)
+                            .detect_language(&buffer, &allowed_langs)
                             .map(|(c, _)| models::normalize_lang(&c))
                             .filter(|c| pack_for_lang(c).is_some())
+                            .or_else(|| fallback_lang(&allowed_langs))
                             .unwrap_or_else(|| "en".into());
                         emit_lang(&evt_tx, &session_lang);
                         if ensure_lang_session(&mut engine, &session_lang, &evt_tx).is_ok() {
@@ -476,12 +529,23 @@ fn prepare_models(engine: &mut Engine, evt: &Sender<EngineEvt>) -> Result<(), St
             });
         })?;
     }
-    let pack = default_pack_for_ui();
-    if !pack_ready(pack) {
-        download_pack(pack, evt)?;
+    let cfg = crate::config::Config::load();
+    let langs = if cfg.preferred_languages.is_empty() {
+        vec!["en".into()]
+    } else {
+        cfg.preferred_languages.clone()
+    };
+    let mut packs = models::packs_for_langs(&langs);
+    if packs.is_empty() {
+        packs.push(default_pack_for_ui().to_string());
+    }
+    for pack in &packs {
+        if !pack_ready(pack) {
+            download_pack(pack, evt)?;
+        }
     }
     engine.load_shared(evt)?;
-    engine.load_pack(pack, evt)?;
+    engine.load_pack(&packs[0], evt)?;
     let _ = evt.send(EngineEvt::Status("Ready".into()));
     let _ = evt.send(EngineEvt::Ready);
     Ok(())
@@ -497,6 +561,28 @@ fn download_pack(pack: &str, evt: &Sender<EngineEvt>) -> Result<(), String> {
             total,
         });
     })?;
+    Ok(())
+}
+
+fn download_packs(packs: &[String], evt: &Sender<EngineEvt>) -> Result<(), String> {
+    for file in models::missing_shared() {
+        let _ = evt.send(EngineEvt::Status(format!("Downloading {file}…")));
+        models::download_and_unpack(file, |got, total| {
+            let _ = evt.send(EngineEvt::Download {
+                label: file.to_string(),
+                got,
+                total,
+            });
+        })?;
+    }
+    if packs.is_empty() {
+        return Err("Check at least one language to download".into());
+    }
+    for pack in packs {
+        if !pack_ready(pack) {
+            download_pack(pack, evt)?;
+        }
+    }
     Ok(())
 }
 
@@ -529,11 +615,22 @@ pub fn transcribe_file(path: &std::path::Path, language: &str) -> Result<String,
     let mut engine = Engine::new();
     let dummy = crossbeam_channel::unbounded().0;
     prepare_models(&mut engine, &dummy)?;
+    let cfg = crate::config::Config::load();
+    let allowed = if language == "auto" {
+        detect_langs(&cfg.preferred_languages)
+    } else {
+        Vec::new()
+    };
     let lang = if language == "auto" {
-        engine
-            .detect_language(&pcm)
-            .map(|(c, _)| models::normalize_lang(&c))
-            .unwrap_or_else(|| "en".into())
+        if allowed.len() == 1 {
+            allowed[0].clone()
+        } else {
+            engine
+                .detect_language(&pcm, &allowed)
+                .map(|(c, _)| models::normalize_lang(&c))
+                .or_else(|| fallback_lang(&allowed))
+                .unwrap_or_else(|| "en".into())
+        }
     } else {
         models::normalize_lang(language)
     };

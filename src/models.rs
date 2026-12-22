@@ -196,10 +196,37 @@ pub fn missing_packs() -> Vec<&'static str> {
     PACKS.iter().copied().filter(|p| !pack_ready(p)).collect()
 }
 
+pub fn downloaded_languages() -> Vec<String> {
+    LANGUAGES
+        .iter()
+        .filter(|(_, _, pack)| pack_ready(pack))
+        .map(|(code, _, _)| (*code).to_string())
+        .collect()
+}
+
+pub fn packs_for_langs(langs: &[String]) -> Vec<String> {
+    let mut packs = Vec::new();
+    for lang in langs {
+        if let Some(pack) = pack_for_lang(lang) {
+            if !packs.iter().any(|p| p == pack) {
+                packs.push(pack.to_string());
+            }
+        }
+    }
+    packs
+}
+
 pub fn ensure_dir() -> std::io::Result<PathBuf> {
     let dir = models_dir();
     fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn https_agent() -> Result<ureq::Agent, String> {
+    let tls = native_tls::TlsConnector::new().map_err(|e| format!("tls: {e}"))?;
+    Ok(ureq::AgentBuilder::new()
+        .tls_connector(std::sync::Arc::new(tls))
+        .build())
 }
 
 pub fn download_and_unpack(
@@ -215,7 +242,8 @@ pub fn download_and_unpack(
     let tmp_gz = dir.join(format!("{gz_name}.part"));
     let tmp_out = dir.join(format!("{}.part", unpacked_name(gz_name)));
 
-    let resp = ureq::get(&url)
+    let resp = https_agent()?
+        .get(&url)
         .set("User-Agent", "TinyDictation/0.1")
         .call()
         .map_err(|e| format!("download {gz_name}: {e}"))?;

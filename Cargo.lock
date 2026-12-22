@@ -1096,6 +1096,7 @@ dependencies = [
  "cpal",
  "crossbeam-channel",
  "flate2",
+ "native-tls",
  "serde",
  "serde_json",
  "tinyasr",
