@@ -11,8 +11,8 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DrawTextW, EndPaint, FillRect,
-    InvalidateRect, SelectObject, SetStretchBltMode, StretchBlt, DT_CENTER, DT_LEFT, DT_NOPREFIX,
-    DT_SINGLELINE, DT_VCENTER, HDC, PAINTSTRUCT, SRCCOPY,
+    IntersectClipRect, InvalidateRect, RestoreDC, SaveDC, SelectObject, SetStretchBltMode, StretchBlt,
+    DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, PAINTSTRUCT, SRCCOPY,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -35,6 +35,9 @@ pub const WM_SETTINGS_HISTORY: u32 = windows_sys::Win32::UI::WindowsAndMessaging
 struct SettingsState {
     langs: Vec<bool>,
     order: Vec<usize>,
+    /// Languages that were already selected when Settings opened. They stay
+    /// above the divider until Settings is opened again.
+    pinned: usize,
     auto_stop: bool,
     start_with_windows: bool,
     follow_focus: bool,
@@ -189,9 +192,11 @@ fn state_from_config(config: &Config) -> SettingsState {
         })
         .collect();
     let order = language_order(&langs);
+    let pinned = langs.iter().filter(|checked| **checked).count();
     SettingsState {
         langs,
         order,
+        pinned,
         auto_stop: config.auto_stop,
         start_with_windows: config.start_with_windows,
         follow_focus: config.follow_focus,
@@ -214,9 +219,8 @@ fn language_order(langs: &[bool]) -> Vec<usize> {
 
 unsafe fn fill_from_config(hwnd: HWND, config: &Config) {
     if let Some(state) = state_mut(hwnd) {
-        let scroll = state.scroll;
         *state = state_from_config(config);
-        state.scroll = scroll;
+        state.scroll = 0;
     }
     apply_chrome(hwnd, Theme::system().dark);
     InvalidateRect(hwnd, std::ptr::null(), 1);
@@ -258,7 +262,7 @@ fn layout(w: i32, h: i32, dpi: f32) -> Layout {
     let pad = (20.0 * dpi) as i32;
     let row_h = (30.0 * dpi) as i32;
     let list_top = (78.0 * dpi) as i32;
-    let reserved_below = (380.0 * dpi) as i32;
+    let reserved_below = (430.0 * dpi) as i32;
     let rows = ((h - list_top - reserved_below) / row_h).clamp(4, 8);
     let list_bottom = list_top + row_h * rows;
     Layout {
@@ -389,9 +393,13 @@ unsafe extern "system" fn settings_proc(
         }
         WM_MOUSEWHEEL => {
             let delta = hiword(wparam as u32);
+            let max_scroll = max_lang_scroll(hwnd);
+            let step = if delta > 0 {
+                -wheel_step(hwnd)
+            } else {
+                wheel_step(hwnd)
+            };
             if let Some(state) = state_mut(hwnd) {
-                let max_scroll = max_lang_scroll(hwnd);
-                let step = if delta > 0 { -1 } else { 1 };
                 state.scroll = (state.scroll + step).clamp(0, max_scroll);
             }
             InvalidateRect(hwnd, std::ptr::null(), 0);
@@ -528,18 +536,29 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     if let Some(state) = state {
         if state.order.len() != LANGUAGES.len() {
             state.order = language_order(&state.langs);
+            state.pinned = state.langs.iter().filter(|checked| **checked).count();
         }
-        let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
-        let max_scroll = (state.order.len() as i32 - visible).max(0);
+        let view_h = (lay.list.bottom - lay.list.top).max(1);
+        let sep = divider_height(dpi);
+        let content_h = list_content_height(state.order.len(), state.pinned, lay.row_h, sep);
+        let max_scroll = (content_h - view_h).max(0);
         state.scroll = state.scroll.clamp(0, max_scroll);
         let text_right = lay.list.right - (18.0 * dpi) as i32;
-        for row in 0..visible {
-            let order_index = (state.scroll + row) as usize;
-            let Some(&index) = state.order.get(order_index) else {
-                break;
-            };
+        let saved = SaveDC(hdc);
+        IntersectClipRect(
+            hdc,
+            lay.list.left,
+            lay.list.top,
+            lay.list.right,
+            lay.list.bottom,
+        );
+        for order_index in 0..state.order.len() {
+            let index = state.order[order_index];
+            let top = lay.list.top + language_top(order_index, state.pinned, lay.row_h, sep) - state.scroll;
+            if top + lay.row_h < lay.list.top || top > lay.list.bottom {
+                continue;
+            }
             let (code, name, pack) = LANGUAGES[index];
-            let top = lay.list.top + row * lay.row_h;
             let checked = state.langs.get(index).copied().unwrap_or(false);
             draw_check(
                 hdc,
@@ -597,7 +616,20 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
                 DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
         }
-        draw_lang_scrollbar(hdc, lay.list, state.scroll, visible, state.order.len() as i32, theme, dpi);
+        if shows_divider(state.order.len(), state.pinned) {
+            let divider_top = lay.list.top + state.pinned as i32 * lay.row_h - state.scroll;
+            let line = RECT {
+                left: lay.list.left + (12.0 * dpi) as i32,
+                top: divider_top + sep / 2,
+                right: text_right - (8.0 * dpi) as i32,
+                bottom: divider_top + sep / 2 + (1.0 * dpi).max(1.0) as i32,
+            };
+            let brush = solid_brush(theme.muted);
+            FillRect(hdc, &line, brush);
+            delete_obj(brush);
+        }
+        RestoreDC(hdc, saved);
+        draw_lang_scrollbar(hdc, lay.list, state.scroll, view_h, content_h, theme, dpi);
 
         draw_pill(hdc, lay.download, "Download checked", theme.bg_elev, theme.text, body_font);
         draw_option(
@@ -740,16 +772,59 @@ unsafe fn draw_check(hdc: HDC, rc: RECT, checked: bool, enabled: bool, theme: Th
     }
 }
 
+fn divider_height(dpi: f32) -> i32 {
+    (14.0 * dpi) as i32
+}
+
+fn shows_divider(total: usize, pinned: usize) -> bool {
+    pinned > 0 && pinned < total
+}
+
+fn list_content_height(total: usize, pinned: usize, row_h: i32, sep: i32) -> i32 {
+    let mut height = total as i32 * row_h;
+    if shows_divider(total, pinned) {
+        height += sep;
+    }
+    height
+}
+
+fn language_top(order_index: usize, pinned: usize, row_h: i32, sep: i32) -> i32 {
+    let mut top = order_index as i32 * row_h;
+    if pinned > 0 && order_index >= pinned {
+        top += sep;
+    }
+    top
+}
+
+fn language_at(
+    order: &[usize],
+    pinned: usize,
+    scroll: i32,
+    row_h: i32,
+    sep: i32,
+    list_top: i32,
+    y: i32,
+) -> Option<usize> {
+    let local = y - list_top + scroll;
+    for (order_index, &index) in order.iter().enumerate() {
+        let top = language_top(order_index, pinned, row_h, sep);
+        if local >= top && local < top + row_h {
+            return Some(index);
+        }
+    }
+    None
+}
+
 unsafe fn draw_lang_scrollbar(
     hdc: HDC,
     list: RECT,
     scroll: i32,
-    visible: i32,
-    total: i32,
+    view_h: i32,
+    content_h: i32,
     theme: Theme,
     dpi: f32,
 ) {
-    let (track, thumb) = scrollbar_rects(list, scroll, visible, total, dpi);
+    let (track, thumb) = scrollbar_rects(list, scroll, view_h, content_h, dpi);
     let track_brush = solid_brush(theme.bg);
     FillRect(hdc, &track, track_brush);
     delete_obj(track_brush);
@@ -759,6 +834,7 @@ unsafe fn draw_lang_scrollbar(
 }
 
 fn scrollbar_rects(list: RECT, scroll: i32, visible: i32, total: i32, dpi: f32) -> (RECT, RECT) {
+    // `visible` and `total` are heights in pixels.
     let width = (10.0 * dpi) as i32;
     let track = RECT {
         left: list.right - width - (4.0 * dpi) as i32,
@@ -899,27 +975,25 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     let Some(state) = state_mut(hwnd) else {
         return;
     };
-    let (track, _) = scrollbar_rects(
-        lay.list,
-        state.scroll,
-        ((lay.list.bottom - lay.list.top) / lay.row_h).max(1),
-        state.order.len() as i32,
-        dpi,
-    );
+    let view_h = (lay.list.bottom - lay.list.top).max(1);
+    let sep = divider_height(dpi);
+    let content_h = list_content_height(state.order.len(), state.pinned, lay.row_h, sep);
+    let (track, _) = scrollbar_rects(lay.list, state.scroll, view_h, content_h, dpi);
     if hit(track, x, y) {
         return;
     }
     if hit(lay.list, x, y) {
-        let row = (y - lay.list.top) / lay.row_h;
-        let order_index = (state.scroll + row) as usize;
-        if let Some(&index) = state.order.get(order_index) {
+        if let Some(index) = language_at(
+            &state.order,
+            state.pinned,
+            state.scroll,
+            lay.row_h,
+            sep,
+            lay.list.top,
+            y,
+        ) {
             if let Some(flag) = state.langs.get_mut(index) {
                 *flag = !*flag;
-            }
-            let became_checked = state.langs.get(index).copied().unwrap_or(false);
-            state.order = language_order(&state.langs);
-            if became_checked {
-                state.scroll = 0;
             }
         }
     } else if hit(lay.download, x, y) {
@@ -985,8 +1059,18 @@ unsafe fn max_lang_scroll(hwnd: HWND) -> i32 {
     GetClientRect(hwnd, &mut rc);
     let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
     let lay = layout(rc.right, rc.bottom, dpi);
-    let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
-    (LANGUAGES.len() as i32 - visible).max(0)
+    let view_h = (lay.list.bottom - lay.list.top).max(1);
+    let sep = divider_height(dpi);
+    let Some(state) = state_mut(hwnd) else {
+        return 0;
+    };
+    let content_h = list_content_height(state.order.len(), state.pinned, lay.row_h, sep);
+    (content_h - view_h).max(0)
+}
+
+unsafe fn wheel_step(hwnd: HWND) -> i32 {
+    let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+    layout(1, 1, dpi).row_h.max(1)
 }
 
 unsafe fn begin_scroll_drag(hwnd: HWND, x: i32, y: i32) -> bool {
@@ -999,17 +1083,13 @@ unsafe fn begin_scroll_drag(hwnd: HWND, x: i32, y: i32) -> bool {
     GetClientRect(hwnd, &mut rc);
     let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
     let lay = layout(rc.right, rc.bottom, dpi);
-    let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
+    let view_h = (lay.list.bottom - lay.list.top).max(1);
+    let sep = divider_height(dpi);
     let Some(state) = state_mut(hwnd) else {
         return false;
     };
-    let (track, thumb) = scrollbar_rects(
-        lay.list,
-        state.scroll,
-        visible,
-        state.order.len() as i32,
-        dpi,
-    );
+    let content_h = list_content_height(state.order.len(), state.pinned, lay.row_h, sep);
+    let (track, thumb) = scrollbar_rects(lay.list, state.scroll, view_h, content_h, dpi);
     if !hit(track, x, y) {
         return false;
     }
@@ -1017,8 +1097,8 @@ unsafe fn begin_scroll_drag(hwnd: HWND, x: i32, y: i32) -> bool {
         state.dragging_scroll = true;
         state.scroll_grab = y - thumb.top;
     } else {
-        let max_scroll = (state.order.len() as i32 - visible).max(0);
-        let step = if y < thumb.top { -visible } else { visible };
+        let max_scroll = (content_h - view_h).max(0);
+        let step = if y < thumb.top { -view_h } else { view_h };
         state.scroll = (state.scroll + step).clamp(0, max_scroll);
         InvalidateRect(hwnd, std::ptr::null(), 0);
     }
@@ -1035,19 +1115,15 @@ unsafe fn drag_scroll_to(hwnd: HWND, y: i32) {
     GetClientRect(hwnd, &mut rc);
     let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
     let lay = layout(rc.right, rc.bottom, dpi);
-    let visible = ((lay.list.bottom - lay.list.top) / lay.row_h).max(1);
+    let view_h = (lay.list.bottom - lay.list.top).max(1);
+    let sep = divider_height(dpi);
     let Some(state) = state_mut(hwnd) else {
         return;
     };
-    let (track, thumb) = scrollbar_rects(
-        lay.list,
-        state.scroll,
-        visible,
-        state.order.len() as i32,
-        dpi,
-    );
+    let content_h = list_content_height(state.order.len(), state.pinned, lay.row_h, sep);
+    let (track, thumb) = scrollbar_rects(lay.list, state.scroll, view_h, content_h, dpi);
     let travel = (track.bottom - track.top - (thumb.bottom - thumb.top)).max(1);
-    let max_scroll = (state.order.len() as i32 - visible).max(0);
+    let max_scroll = (content_h - view_h).max(0);
     let top = (y - state.scroll_grab - track.top).clamp(0, travel);
     state.scroll = (top * max_scroll + travel / 2) / travel;
     InvalidateRect(hwnd, std::ptr::null(), 0);
