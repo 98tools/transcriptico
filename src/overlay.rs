@@ -1,7 +1,7 @@
 use crate::theme::Theme;
 use crate::winutil::{
-    delete_obj, font_regular, font_semibold, hiword, loword, prep_text, rgb, screen_size, solid_brush,
-    wide,
+    delete_obj, font_icon, font_regular, font_semibold, hiword, loword, prep_text, rgb, screen_size,
+    solid_brush, wide,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -20,9 +20,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SW_HIDE, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW,
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-};
-use windows_sys::Win32::Graphics::Gdi::{
-    CreatePen, GetStockObject, LineTo, MoveToEx, NULL_BRUSH, PS_SOLID,
 };
 
 const CLASS: &str = "TinyDictationOverlay";
@@ -288,6 +285,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let title_font = font_semibold((16.0 * dpi) as i32);
     let body_font = font_regular((15.0 * dpi) as i32);
     let small_font = font_regular((12.0 * dpi) as i32);
+    let icon_font = font_icon((14.0 * dpi) as i32);
 
     let status = state
         .map(|s| s.status.as_str())
@@ -376,7 +374,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
             &mut label_rc,
             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
-        draw_any_button(hdc, bar.any, detect_any, theme);
+        draw_any_button(hdc, bar.any, detect_any, theme, icon_font);
         for (i, rc) in &bar.chips {
             let selected = !detect_any
                 && languages
@@ -547,6 +545,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     delete_obj(title_font);
     delete_obj(body_font);
     delete_obj(small_font);
+    delete_obj(icon_font);
 }
 
 unsafe fn draw_button(
@@ -593,7 +592,7 @@ pub fn language_bar(
     let top = pad + (32.0 * dpi) as i32;
     let bh = (26.0 * dpi) as i32;
     let gap = (6.0 * dpi) as i32;
-    let any_w = (32.0 * dpi) as i32;
+    let any_w = (28.0 * dpi) as i32;
     let more_w = (34.0 * dpi) as i32;
     let label_right = pad + (78.0 * dpi) as i32;
     let any = RECT {
@@ -709,37 +708,34 @@ pub fn language_bar(
     }
 }
 
-unsafe fn draw_any_button(hdc: HDC, rc: RECT, selected: bool, theme: Theme) {
+unsafe fn draw_any_button(
+    hdc: HDC,
+    rc: RECT,
+    selected: bool,
+    theme: Theme,
+    icon_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+) {
     let bg = if selected { theme.accent } else { theme.bg_elev };
     let fg = if selected {
         theme.accent_text
     } else {
-        theme.accent
+        theme.text
     };
     let brush = solid_brush(bg);
     FillRect(hdc, &rc, brush);
     delete_obj(brush);
-    draw_globe(hdc, rc, fg);
-}
-
-unsafe fn draw_globe(hdc: HDC, rc: RECT, color: u32) {
-    let cx = (rc.left + rc.right) / 2;
-    let cy = (rc.top + rc.bottom) / 2;
-    let r = ((rc.bottom - rc.top) / 2 - 5).max(6);
-    let pen = CreatePen(PS_SOLID, 1, color);
-    let old_pen = SelectObject(hdc, pen);
-    let old_brush = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    Ellipse(hdc, cx - r, cy - r, cx + r + 1, cy + r + 1);
-    Ellipse(hdc, cx - r / 2, cy - r, cx + r / 2 + 1, cy + r + 1);
-    MoveToEx(hdc, cx - r + 1, cy, std::ptr::null_mut());
-    LineTo(hdc, cx + r, cy);
-    MoveToEx(hdc, cx - r + 2, cy - r / 2, std::ptr::null_mut());
-    LineTo(hdc, cx + r - 1, cy - r / 2);
-    MoveToEx(hdc, cx - r + 2, cy + r / 2, std::ptr::null_mut());
-    LineTo(hdc, cx + r - 1, cy + r / 2);
-    SelectObject(hdc, old_brush);
-    SelectObject(hdc, old_pen);
-    delete_obj(pen);
+    SelectObject(hdc, icon_font);
+    prep_text(hdc, fg);
+    let mut text_rc = rc;
+    // Segoe Fluent Icons globe, the same glyph Windows uses in its own language controls.
+    let glyph = wide("\u{E774}");
+    DrawTextW(
+        hdc,
+        glyph.as_ptr(),
+        -1,
+        &mut text_rc,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
 }
 
 pub fn button_rect(w: i32, h: i32, dpi: f32, done: bool) -> RECT {

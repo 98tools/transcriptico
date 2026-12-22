@@ -49,6 +49,28 @@ pub fn font_semibold(px: i32) -> HFONT {
     make_font(px, FW_SEMIBOLD as i32)
 }
 
+pub fn font_icon(px: i32) -> HFONT {
+    let face = wide("Segoe Fluent Icons");
+    unsafe {
+        CreateFontW(
+            -px,
+            0,
+            0,
+            0,
+            FW_NORMAL as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            OUT_DEFAULT_PRECIS as u32,
+            CLIP_DEFAULT_PRECIS as u32,
+            CLEARTYPE_QUALITY as u32,
+            (DEFAULT_PITCH | FF_DONTCARE) as u32,
+            face.as_ptr(),
+        )
+    }
+}
+
 pub fn solid_brush(color: u32) -> HBRUSH {
     unsafe { CreateSolidBrush(color) }
 }
