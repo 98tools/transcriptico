@@ -457,6 +457,11 @@ jobs:
   publish:
     name: Publish GitHub release
     needs: [build-windows, build-linux, build-android, build-ios]
+    if: >
+      always() &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      needs.build-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download the builds
@@ -469,6 +474,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          IOS_RESULT: ${{ needs.build-ios.result }}
         run: |
           version="${TAG#v}"
           windows_x64="dist/transcriptico-${version}-windows-x64.exe"
@@ -482,8 +488,12 @@ jobs:
           test -f "$linux_x64"
           test -f "$linux_arm64"
           test -f "$android"
-          test -f "$ios"
-          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64" "$android" "$ios")
+          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64" "$android")
+          if [ -f "$ios" ]; then
+            assets+=("$ios")
+          else
+            echo "iOS job result is ${IOS_RESULT}; publishing without the IPA"
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
