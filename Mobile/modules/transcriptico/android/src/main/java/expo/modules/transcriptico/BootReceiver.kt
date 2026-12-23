@@ -1,0 +1,24 @@
+package expo.modules.transcriptico
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+
+class BootReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent?) {
+    if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
+    val prefs = context.getSharedPreferences("transcriptico", Context.MODE_PRIVATE)
+    if (!prefs.getBoolean("start_on_boot", false)) return
+    if (!Settings.canDrawOverlays(context)) return
+    val start = Intent(context, OverlayService::class.java)
+    try {
+      if (android.os.Build.VERSION.SDK_INT >= 26) {
+        context.startForegroundService(start)
+      } else {
+        context.startService(start)
+      }
+    } catch (_: Exception) {
+    }
+  }
+}

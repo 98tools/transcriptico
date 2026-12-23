@@ -1,9 +1,11 @@
 node_modules/
 .expo/
 dist/
-android/
-ios/
+/android/
+/ios/
 native/engine/target/
+modules/transcriptico/android/build/
+modules/transcriptico/android/.gradle/
 modules/transcriptico/android/src/main/jniLibs/
 modules/transcriptico/ios/libtranscriptico_engine.a
 modules/transcriptico/ios/libtranscriptico_engine-sim.a

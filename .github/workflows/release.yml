@@ -279,6 +279,12 @@ jobs:
         working-directory: Mobile
         run: npm ci
 
+      - name: Check the Android module sources
+        run: |
+          test -f Mobile/modules/transcriptico/android/build.gradle
+          test -f Mobile/modules/transcriptico/android/src/main/AndroidManifest.xml
+          test -f Mobile/modules/transcriptico/android/src/main/java/expo/modules/transcriptico/TranscripticoModule.kt
+
       - name: Build the Android engine
         working-directory: Mobile
         run: scripts/build-android-engine.sh
@@ -286,7 +292,7 @@ jobs:
       - name: Build the release APK
         working-directory: Mobile
         run: |
-          npx expo prebuild --platform android --non-interactive
+          CI=1 npx expo prebuild --platform android
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
           cd android
           chmod +x gradlew
@@ -307,10 +313,20 @@ jobs:
           fi
 
           listing="$(unzip -l "$apk")"
-          echo "$listing" | grep -F "lib/arm64-v8a/libtranscriptico_engine.so"
-          echo "$listing" | grep -F "lib/x86_64/libtranscriptico_engine.so"
+          require_apk_entry() {
+            local needle="$1"
+            if ! echo "$listing" | grep -F "$needle" >/dev/null; then
+              echo "$apk is missing $needle" >&2
+              echo "$listing" | grep -E 'lib/|assets/' >&2 || true
+              exit 1
+            fi
+            echo "$listing" | grep -F "$needle"
+          }
+          require_apk_entry "lib/arm64-v8a/libtranscriptico_engine.so"
+          require_apk_entry "lib/x86_64/libtranscriptico_engine.so"
           if ! echo "$listing" | grep -Eq 'assets/.*\.bundle$|assets/index\.android\.bundle'; then
             echo "$apk is missing the JavaScript bundle" >&2
+            echo "$listing" | grep -E 'lib/|assets/' >&2 || true
             exit 1
           fi
 
@@ -355,6 +371,12 @@ jobs:
         working-directory: Mobile
         run: npm ci
 
+      - name: Check the iOS module sources
+        run: |
+          test -f Mobile/modules/transcriptico/ios/Transcriptico.podspec
+          test -f Mobile/modules/transcriptico/ios/TranscripticoModule.swift
+          test -f Mobile/targets/keyboard/KeyboardViewController.swift
+
       - name: Build the iOS engine
         working-directory: Mobile
         run: scripts/build-ios-engine.sh
@@ -362,7 +384,7 @@ jobs:
       - name: Build the release app
         working-directory: Mobile
         run: |
-          npx expo prebuild --platform ios --non-interactive
+          CI=1 npx expo prebuild --platform ios
           test -f modules/transcriptico/ios/libtranscriptico_engine.a
           test -f ios/transcriptico.xcworkspace/contents.xcworkspacedata
           xcodebuild \
