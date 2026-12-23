@@ -20,6 +20,20 @@ pub struct Target {
     pub object: Option<ObjectRefOwned>,
 }
 
+impl Target {
+    pub fn same_field(&self, other: &Target) -> bool {
+        if self.pid == 0 || self.pid != other.pid {
+            return false;
+        }
+        match (self.object.as_ref(), other.object.as_ref()) {
+            (Some(left), Some(right)) => {
+                left.name_as_str() == right.name_as_str() && left.path_as_str() == right.path_as_str()
+            }
+            _ => !self.id.is_empty() && self.id == other.id,
+        }
+    }
+}
+
 struct PortalSession {
     proxy: RemoteDesktop,
     session: Session<RemoteDesktop>,
@@ -184,13 +198,16 @@ pub fn ensure_keyboard() -> Result<(), String> {
 }
 
 pub fn delete_inserted(text: &str) {
-    let n = text.chars().filter(|c| *c != '\r').count();
-    if n == 0 {
+    if text.is_empty() {
         return;
     }
     prepare_target();
+    if try_atspi_delete_text(text) {
+        return;
+    }
+    let n = text.chars().filter(|c| *c != '\r').count();
     let _ = ensure_keyboard();
-    let deleted = with_portal(|runtime, portal| {
+    let _ = with_portal(|runtime, portal| {
         runtime.block_on(async {
             for _ in 0..n {
                 tap_keycode(portal, 14).await?;
@@ -198,8 +215,29 @@ pub fn delete_inserted(text: &str) {
             Ok::<(), String>(())
         })
     });
-    if deleted.is_err() {
-        let _ = try_atspi_delete(n);
+    let _ = try_atspi_delete_text(text);
+}
+
+pub fn replace_inserted(old: &str, new: &str) {
+    if old == new {
+        return;
+    }
+    if !old.is_empty() {
+        delete_inserted(old);
+        if target_text().is_some_and(|current| current.ends_with(old)) {
+            delete_inserted(old);
+        }
+        // If the old dictation is still in the box, typing the new transcript
+        // would leave both copies on screen.
+        if target_text().is_some_and(|current| current.ends_with(old)) {
+            return;
+        }
+    }
+    if !new.is_empty() {
+        if target_text().is_some_and(|current| current.ends_with(new)) {
+            return;
+        }
+        type_text(new);
     }
 }
 
@@ -278,9 +316,18 @@ fn try_atspi_insert(text: &str) -> bool {
     if runtime.block_on(insert_atspi(a11y.as_ref(), target.as_ref(), text)) {
         return true;
     }
+    if runtime
+        .block_on(read_target_text(a11y.as_ref(), target.as_ref()))
+        .is_some_and(|current| current.contains(text))
+    {
+        return true;
+    }
     let found = runtime.block_on(probe_focus(a11y.as_ref()));
     if let Some(found) = found {
         if !is_ours(&found) {
+            if target.as_ref().is_some_and(|prev| prev.same_field(&found)) {
+                return false;
+            }
             *last_focus = Some(found.clone());
             return runtime.block_on(insert_atspi(a11y.as_ref(), Some(&found), text));
         }
@@ -309,13 +356,28 @@ fn inserted_since(before: Option<&str>, text: &str) -> bool {
     after.contains(text) || before.is_some_and(|before| after != before)
 }
 
-fn try_atspi_delete(count: usize) -> bool {
+fn try_atspi_delete_text(text: &str) -> bool {
     let Ok(mut guard) = injector().lock() else {
         return false;
     };
-    let Injector { runtime, a11y, last_focus, .. } = &mut *guard;
+    let Injector {
+        runtime,
+        a11y,
+        last_focus,
+        ..
+    } = &mut *guard;
     let target = last_focus.clone();
-    runtime.block_on(delete_atspi(a11y.as_ref(), target.as_ref(), count))
+    if runtime.block_on(delete_atspi_text(a11y.as_ref(), target.as_ref(), text)) {
+        return true;
+    }
+    let found = runtime.block_on(probe_focus(a11y.as_ref()));
+    if let Some(found) = found {
+        if !is_ours(&found) {
+            *last_focus = Some(found.clone());
+            return runtime.block_on(delete_atspi_text(a11y.as_ref(), Some(&found), text));
+        }
+    }
+    false
 }
 
 fn with_portal<T>(
@@ -498,10 +560,7 @@ async fn find_text(
     }
     let node = accessible(a11y, &object).await.ok()?;
     if let Ok(role) = node.get_role().await {
-        if matches!(
-            role,
-            atspi::Role::Text | atspi::Role::Entry | atspi::Role::PasswordText | atspi::Role::DocumentText
-        ) {
+        if is_text_role(role) {
             let name = object.name_as_str().unwrap_or("").to_string();
             let path = object.path_as_str().to_string();
             return Some(Target {
@@ -530,16 +589,20 @@ async fn find_focused(
         return None;
     }
     let node = accessible(a11y, &object).await.ok()?;
-    if let Ok(states) = node.get_state().await {
-        if states.contains(atspi::State::Focused) {
-            let name = object.name_as_str().unwrap_or("").to_string();
-            let path = object.path_as_str().to_string();
-            return Some(Target {
-                id: format!("{name}{path}"),
-                pid,
-                object: Some(object),
-            });
-        }
+    let focused = node
+        .get_state()
+        .await
+        .map(|states| states.contains(atspi::State::Focused))
+        .unwrap_or(false);
+    let role = node.get_role().await.ok();
+    if focused && role.is_some_and(is_text_role) {
+        let name = object.name_as_str().unwrap_or("").to_string();
+        let path = object.path_as_str().to_string();
+        return Some(Target {
+            id: format!("{name}{path}"),
+            pid,
+            object: Some(object),
+        });
     }
     let children = node.get_children().await.unwrap_or_default();
     for child in children.into_iter().take(80) {
@@ -548,6 +611,21 @@ async fn find_focused(
         }
     }
     None
+}
+
+fn is_text_role(role: atspi::Role) -> bool {
+    matches!(
+        role,
+        atspi::Role::Text
+            | atspi::Role::Entry
+            | atspi::Role::PasswordText
+            | atspi::Role::DocumentText
+            | atspi::Role::DocumentWeb
+            | atspi::Role::DocumentEmail
+            | atspi::Role::Terminal
+            | atspi::Role::Paragraph
+            | atspi::Role::Editbar
+    )
 }
 
 async fn grab_focus(a11y: Option<&AccessibilityConnection>, target: &Target) -> Result<(), String> {
@@ -627,10 +705,17 @@ async fn insert_atspi(
     let Some(proxy) = text_proxy.as_ref() else {
         return true;
     };
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    let count = proxy.character_count().await.unwrap_or(0);
-    let after = proxy.get_text(0, count).await.unwrap_or_default();
-    after.contains(text) || after != before
+    // GTK can report the insert before the accessible text updates. A single
+    // early read looks like a failed insert and a retry would type the sentence twice.
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let count = proxy.character_count().await.unwrap_or(0);
+        let after = proxy.get_text(0, count).await.unwrap_or_default();
+        if after.contains(text) || after != before {
+            return true;
+        }
+    }
+    false
 }
 
 async fn read_target_text(
@@ -648,10 +733,10 @@ async fn read_target_text(
     text_proxy.get_text(0, count).await.ok()
 }
 
-async fn delete_atspi(
+async fn delete_atspi_text(
     a11y: Option<&AccessibilityConnection>,
     target: Option<&Target>,
-    count: usize,
+    text: &str,
 ) -> bool {
     let Some(a11y) = a11y else {
         return false;
@@ -676,21 +761,44 @@ async fn delete_atspi(
     let Ok(editable) = builder.build().await else {
         return false;
     };
-    let caret = if let Ok(builder) = TextProxy::builder(a11y.connection()).destination(dest) {
-        if let Ok(builder) = builder.path(path) {
-            if let Ok(text_proxy) = builder.build().await {
-                text_proxy.caret_offset().await.unwrap_or(0)
-            } else {
-                0
-            }
-        } else {
-            0
-        }
-    } else {
-        0
+    let Ok(text_builder) = TextProxy::builder(a11y.connection()).destination(dest) else {
+        return false;
     };
-    let start = (caret - count as i32).max(0);
-    editable.delete_text(start, caret).await.unwrap_or(false)
+    let Ok(text_builder) = text_builder.path(path) else {
+        return false;
+    };
+    let Ok(text_proxy) = text_builder.build().await else {
+        return false;
+    };
+    let count = text_proxy.character_count().await.unwrap_or(0);
+    let before = text_proxy.get_text(0, count).await.unwrap_or_default();
+    let inserted = text.replace('\r', "");
+    let inserted_chars = inserted.chars().count() as i32;
+    if inserted_chars == 0 {
+        return true;
+    }
+    let (start, end) = if before.ends_with(&inserted) {
+        let end = before.chars().count() as i32;
+        (end - inserted_chars, end)
+    } else {
+        let caret = text_proxy.caret_offset().await.unwrap_or(count);
+        ((caret - inserted_chars).max(0), caret)
+    };
+    if start >= end {
+        return false;
+    }
+    if !editable.delete_text(start, end).await.unwrap_or(false) {
+        return false;
+    }
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let after_count = text_proxy.character_count().await.unwrap_or(0);
+        let after = text_proxy.get_text(0, after_count).await.unwrap_or_default();
+        if after != before && !after.ends_with(&inserted) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn accessible<'a>(

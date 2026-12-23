@@ -25,6 +25,7 @@ use crossbeam_channel::{unbounded, Receiver, Sender};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub struct App {
     pub overlay: OverlayState,
@@ -36,6 +37,8 @@ pub struct App {
     capture: Option<audio::Capture>,
     target: Target,
     focus_key: Option<Target>,
+    pending_focus: Option<Target>,
+    pending_focus_at: Instant,
     follow_focus: bool,
     refocus_target: bool,
     pub dictating: bool,
@@ -189,6 +192,8 @@ fn run_gui() {
         capture: None,
         target: Target::empty(),
         focus_key: None,
+        pending_focus: None,
+        pending_focus_at: Instant::now(),
         follow_focus: false,
         refocus_target: false,
         dictating: false,
@@ -363,6 +368,7 @@ impl App {
         self.follow_focus = self.config.follow_focus;
         self.refocus_target = self.config.refocus_target && !self.follow_focus;
         self.focus_key = inject::focused_target();
+        self.pending_focus = None;
         self.dictating = true;
         self.last_commit_len = 0;
         self.pending_insert.clear();
@@ -418,8 +424,35 @@ impl App {
         let Some(next) = inject::focused_target() else {
             return;
         };
-        if self.focus_key.as_ref() == Some(&next) {
+        if self
+            .focus_key
+            .as_ref()
+            .is_some_and(|current| current.same_field(&next))
+        {
+            self.pending_focus = None;
             return;
+        }
+        if self.focus_key.is_none() {
+            let already_here = self.target.same_field(&next);
+            self.focus_key = Some(next.clone());
+            self.target = next.clone();
+            if already_here || self.session_text.is_empty() {
+                return;
+            }
+        } else {
+            let same_pending = self
+                .pending_focus
+                .as_ref()
+                .is_some_and(|pending| pending.same_field(&next));
+            if !same_pending {
+                self.pending_focus = Some(next);
+                self.pending_focus_at = Instant::now();
+                return;
+            }
+            if self.pending_focus_at.elapsed() < Duration::from_millis(280) {
+                return;
+            }
+            self.pending_focus = None;
         }
         self.focus_key = Some(next.clone());
         self.target = next;
@@ -576,10 +609,7 @@ impl App {
                     if self.refocus_target || inject::foreground_is_ours() {
                         inject::restore_target(&self.target);
                     }
-                    inject::delete_inserted(&self.pending_insert);
-                    if !text.is_empty() {
-                        inject::type_text(&text);
-                    }
+                    inject::replace_inserted(&self.pending_insert, &text);
                     self.pending_insert = text.clone();
                     self.session_text = text;
                     self.last_commit_len = self.pending_insert.len();

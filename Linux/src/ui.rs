@@ -335,6 +335,14 @@ pub fn display_text(state: &OverlayState) -> String {
             }
         }
         OverlayMode::Error => state.status.clone(),
+        OverlayMode::Listening => {
+            let status = state.status.trim();
+            if !status.is_empty() && status != "Listening…" && status != "Ready" {
+                status.to_string()
+            } else {
+                "Listening…".into()
+            }
+        }
         _ => "Listening…".into(),
     }
 }
@@ -348,14 +356,17 @@ fn overlay_size(app: &App) -> Vec2 {
     } else {
         (lines as f32 * 22.0).clamp(40.0, 72.0)
     };
-    let mut height = 32.0 + text_h;
+    let mut height = 36.0 + text_h;
+    if app.overlay.mode == OverlayMode::Listening {
+        height += 8.0;
+    }
     if app.overlay.progress.is_some() {
         height += 14.0;
     }
     if expanded {
-        height += 40.0;
+        height += 44.0;
         if app.overlay.mode == OverlayMode::Listening {
-            height += 42.0;
+            height += 44.0;
             if app.overlay.lang_menu_open {
                 height += 5.0 * 32.0;
             }
@@ -409,6 +420,14 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
                 handle_text_select(app, &response, &body, rtl);
             });
 
+        if app.overlay.mode == OverlayMode::Listening {
+            let level = app.overlay.level.clamp(0.0, 1.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), Sense::hover());
+            ui.painter().rect_filled(rect, 2.0, theme.bg_elev);
+            let fill = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width() * level, rect.height()));
+            ui.painter().rect_filled(fill, 2.0, theme.accent);
+        }
+
         if let Some(progress) = app.overlay.progress {
             ui.add(
                 egui::ProgressBar::new(progress.clamp(0.0, 1.0))
@@ -422,10 +441,10 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
                 draw_language_bar(ui, app, theme);
             }
             ui.horizontal(|ui| {
-                if icon_button(ui, "⚙", theme).clicked() {
+                if pill(ui, "Settings", theme, false).clicked() {
                     app.send(UiCmd::Settings);
                 }
-                if icon_button(ui, "☰", theme).clicked() {
+                if pill(ui, "History", theme, false).clicked() {
                     app.send(UiCmd::History);
                 }
                 if pill(ui, if app.copied { "Copied" } else { "Copy" }, theme, false).clicked() {
@@ -500,12 +519,7 @@ fn handle_text_select(app: &mut App, response: &egui::Response, body: &str, rtl:
 fn draw_language_bar(ui: &mut egui::Ui, app: &mut App, theme: Theme) {
     let mut fit = 0usize;
     ui.horizontal(|ui| {
-        let globe = if app.overlay.detect_any {
-            egui::Button::new("🌐").fill(theme.accent)
-        } else {
-            egui::Button::new("🌐").fill(theme.bg_elev)
-        };
-        if ui.add(globe).clicked() {
+        if chip(ui, "Any", app.overlay.detect_any, theme).clicked() {
             app.send(UiCmd::DetectAny);
         }
         let available = ui.available_width();
@@ -565,80 +579,82 @@ fn draw_settings(ui: &mut egui::Ui, app: &mut App) {
         app.settings_open = false;
     }
     ui.heading("Settings");
-            ui.label(
-                egui::RichText::new("Choose the languages you speak. Detection stays inside this list.")
-                    .color(theme.muted),
-            );
-            ui.add_space(8.0);
-            egui::ScrollArea::vertical()
-                .max_height(240.0)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for (order_index, &index) in app.settings.order.clone().iter().enumerate() {
-                        if app.settings.pinned > 0
-                            && app.settings.pinned < app.settings.order.len()
-                            && order_index == app.settings.pinned
-                        {
-                            ui.separator();
-                        }
-                        let (code, name, pack) = LANGUAGES[index];
-                        ui.horizontal(|ui| {
-                            let mut checked = app.settings.langs[index];
-                            if ui.checkbox(&mut checked, "").changed() {
-                                app.settings.langs[index] = checked;
-                            }
-                            ui.label(format!("{name}  ·  {code}"));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if models::pack_ready(pack) {
-                                    ui.label(egui::RichText::new("Ready").color(theme.muted));
-                                } else {
-                                    ui.label(egui::RichText::new("Download").color(theme.danger));
-                                }
-                            });
-                        });
-                    }
-                });
-            ui.add_space(8.0);
-            if ui.button("Download checked").clicked() {
-                app.send(UiCmd::DownloadChecked);
-            }
-            ui.checkbox(
-                &mut app.settings.auto_stop,
-                "Stop automatically after silence",
-            );
-            ui.add(
-                egui::Slider::new(&mut app.settings.silence_seconds, 1.0..=60.0)
-                    .suffix("s")
-                    .integer(),
-            );
-            ui.checkbox(&mut app.settings.start_with_windows, "Start at login");
-            ui.checkbox(
-                &mut app.settings.follow_focus,
-                "Type only new speech into each text box I click",
-            );
-            ui.add_enabled_ui(!app.settings.follow_focus, |ui| {
-                ui.checkbox(
-                    &mut app.settings.refocus_target,
-                    "Return to the original text box when typing",
-                );
-            });
-            ui.checkbox(&mut app.settings.save_history, "Save dictation history");
-            if ui.button("Open history").clicked() {
-                app.send(UiCmd::History);
-            }
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(&app.settings_status).color(theme.muted));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close").clicked() {
-                    app.settings_open = false;
-                }
-                if ui
-                    .add(egui::Button::new("Save").fill(theme.accent))
-                    .clicked()
+    ui.label(
+        egui::RichText::new("Choose the languages you speak. Detection stays inside this list.")
+            .color(theme.muted),
+    );
+    ui.add_space(8.0);
+    let footer = 168.0;
+    let list_height = (ui.available_height() - footer).clamp(160.0, 280.0);
+    egui::ScrollArea::vertical()
+        .max_height(list_height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for (order_index, &index) in app.settings.order.clone().iter().enumerate() {
+                if app.settings.pinned > 0
+                    && app.settings.pinned < app.settings.order.len()
+                    && order_index == app.settings.pinned
                 {
-                    app.send(UiCmd::SaveSettings);
+                    ui.separator();
                 }
-            });
+                let (code, name, pack) = LANGUAGES[index];
+                ui.horizontal(|ui| {
+                    let mut checked = app.settings.langs[index];
+                    if ui.checkbox(&mut checked, "").changed() {
+                        app.settings.langs[index] = checked;
+                    }
+                    ui.label(format!("{name}  ·  {code}"));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if models::pack_ready(pack) {
+                            ui.label(egui::RichText::new("Ready").color(theme.muted));
+                        } else {
+                            ui.label(egui::RichText::new("Download").color(theme.danger));
+                        }
+                    });
+                });
+            }
+        });
+    ui.add_space(8.0);
+    if ui.button("Download checked").clicked() {
+        app.send(UiCmd::DownloadChecked);
+    }
+    ui.checkbox(
+        &mut app.settings.auto_stop,
+        "Stop automatically after silence",
+    );
+    ui.add(
+        egui::Slider::new(&mut app.settings.silence_seconds, 1.0..=60.0)
+            .suffix(" s")
+            .integer(),
+    );
+    ui.checkbox(&mut app.settings.start_with_windows, "Start at login");
+    ui.checkbox(
+        &mut app.settings.follow_focus,
+        "Type only new speech into each text box I click",
+    );
+    ui.add_enabled_ui(!app.settings.follow_focus, |ui| {
+        ui.checkbox(
+            &mut app.settings.refocus_target,
+            "Return to the original text box when typing",
+        );
+    });
+    ui.checkbox(&mut app.settings.save_history, "Save dictation history");
+    if ui.button("Open history").clicked() {
+        app.send(UiCmd::History);
+    }
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new(&app.settings_status).color(theme.muted));
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button("Close").clicked() {
+            app.settings_open = false;
+        }
+        if ui
+            .add(egui::Button::new(egui::RichText::new("Save").color(theme.accent_text)).fill(theme.accent))
+            .clicked()
+        {
+            app.send(UiCmd::SaveSettings);
+        }
+    });
 }
 
 fn draw_history(ui: &mut egui::Ui, app: &mut App) {
@@ -647,57 +663,65 @@ fn draw_history(ui: &mut egui::Ui, app: &mut App) {
         app.history_open = false;
     }
     ui.heading("History");
-            ui.label(egui::RichText::new(&app.history.status).color(theme.muted));
-            ui.columns(2, |cols| {
+    ui.label(egui::RichText::new(&app.history.status).color(theme.muted));
+    ui.add_space(6.0);
+    let list_height = (ui.available_height() - 48.0).max(220.0);
+    ui.columns(2, |cols| {
+        egui::ScrollArea::vertical()
+            .max_height(list_height)
+            .show(&mut cols[0], |ui| {
+                for (i, entry) in app.history.entries.iter().enumerate() {
+                    let selected = i == app.history.selected;
+                    let fill = if selected { theme.accent } else { theme.bg_elev };
+                    let text = if selected {
+                        theme.accent_text
+                    } else {
+                        theme.text
+                    };
+                    let time = if selected {
+                        theme.accent_text
+                    } else {
+                        theme.muted
+                    };
+                    let response = ui.add_sized(
+                        [ui.available_width(), 56.0],
+                        egui::Button::new("").fill(fill),
+                    );
+                    let rect = response.rect.shrink(8.0);
+                    ui.painter().text(
+                        rect.left_top(),
+                        Align2::LEFT_TOP,
+                        &entry.when,
+                        FontId::proportional(12.0),
+                        time,
+                    );
+                    let preview = ellipsize(entry.text.trim(), 32);
+                    let preview_rect = egui::Rect::from_min_max(
+                        rect.left_top() + Vec2::new(0.0, 18.0),
+                        rect.right_bottom(),
+                    );
+                    crate::rtl::paint_preview(
+                        ui.painter(),
+                        ui,
+                        &preview,
+                        FontId::proportional(14.0),
+                        text,
+                        preview_rect,
+                    );
+                    if response.clicked() {
+                        app.history.selected = i;
+                    }
+                }
+            });
+        egui::Frame::new()
+            .fill(theme.bg_elev)
+            .stroke(Stroke::new(1.0, theme.border))
+            .corner_radius(8.0)
+            .inner_margin(12.0)
+            .show(&mut cols[1], |ui| {
                 egui::ScrollArea::vertical()
-                    .max_height(380.0)
-                    .show(&mut cols[0], |ui| {
-                        for (i, entry) in app.history.entries.iter().enumerate() {
-                            let selected = i == app.history.selected;
-                            let fill = if selected { theme.accent } else { theme.bg_elev };
-                            let text = if selected {
-                                theme.accent_text
-                            } else {
-                                theme.text
-                            };
-                            let time = if selected {
-                                theme.accent_text
-                            } else {
-                                theme.muted
-                            };
-                            let response = ui.add_sized(
-                                [ui.available_width(), 52.0],
-                                egui::Button::new("").fill(fill),
-                            );
-                            let rect = response.rect.shrink(8.0);
-                            ui.painter().text(
-                                rect.left_top(),
-                                Align2::LEFT_TOP,
-                                &entry.when,
-                                FontId::proportional(12.0),
-                                time,
-                            );
-                            let preview = ellipsize(entry.text.trim(), 28);
-                            let preview_rect = egui::Rect::from_min_max(
-                                rect.left_top() + Vec2::new(0.0, 18.0),
-                                rect.right_bottom(),
-                            );
-                            crate::rtl::paint_preview(
-                                ui.painter(),
-                                ui,
-                                &preview,
-                                FontId::proportional(14.0),
-                                text,
-                                preview_rect,
-                            );
-                            if response.clicked() {
-                                app.history.selected = i;
-                            }
-                        }
-                    });
-                egui::ScrollArea::vertical()
-                    .max_height(380.0)
-                    .show(&mut cols[1], |ui| {
+                    .max_height(list_height - 16.0)
+                    .show(ui, |ui| {
                         if let Some(entry) = app.history.entries.get(app.history.selected) {
                             crate::rtl::show(
                                 ui,
@@ -706,31 +730,37 @@ fn draw_history(ui: &mut egui::Ui, app: &mut App) {
                                 theme.text,
                                 Sense::click(),
                             );
+                        } else {
+                            ui.label(
+                                egui::RichText::new("Select a saved dictation.").color(theme.muted),
+                            );
                         }
                     });
             });
-            ui.horizontal(|ui| {
-                if ui.button("Copy").clicked() {
-                    app.send(UiCmd::HistoryCopy);
-                }
-                if ui
-                    .add(egui::Button::new("Insert").fill(theme.accent))
-                    .clicked()
-                {
-                    app.send(UiCmd::HistoryInsert);
-                }
-                if ui.button("Delete").clicked() {
-                    app.send(UiCmd::HistoryDelete);
-                }
-                if ui.button("Clear").clicked() {
-                    app.send(UiCmd::HistoryClear);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() {
-                        app.history_open = false;
-                    }
-                });
-            });
+    });
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if ui.button("Copy").clicked() {
+            app.send(UiCmd::HistoryCopy);
+        }
+        if ui
+            .add(egui::Button::new(egui::RichText::new("Insert").color(theme.accent_text)).fill(theme.accent))
+            .clicked()
+        {
+            app.send(UiCmd::HistoryInsert);
+        }
+        if ui.button("Delete").clicked() {
+            app.send(UiCmd::HistoryDelete);
+        }
+        if ui.button("Clear").clicked() {
+            app.send(UiCmd::HistoryClear);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Close").clicked() {
+                app.history_open = false;
+            }
+        });
+    });
 }
 
 fn ellipsize(text: &str, max: usize) -> String {
@@ -750,10 +780,6 @@ fn pill(ui: &mut egui::Ui, label: &str, theme: Theme, accent: bool) -> egui::Res
         (theme.bg_elev, theme.text)
     };
     ui.add(egui::Button::new(egui::RichText::new(label).color(text)).fill(fill))
-}
-
-fn icon_button(ui: &mut egui::Ui, label: &str, theme: Theme) -> egui::Response {
-    ui.add(egui::Button::new(egui::RichText::new(label).color(theme.text)).fill(theme.bg_elev))
 }
 
 fn chip(ui: &mut egui::Ui, label: &str, selected: bool, theme: Theme) -> egui::Response {

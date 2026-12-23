@@ -107,12 +107,21 @@ impl Engine {
     }
 
     fn detect_language(&self, audio: &[f32], allowed: &[String]) -> Option<(String, f32)> {
+        self.detect_language_mode(audio, allowed, Mode::Fast)
+    }
+
+    fn detect_language_mode(
+        &self,
+        audio: &[f32],
+        allowed: &[String],
+        mode: Mode,
+    ) -> Option<(String, f32)> {
         let lid = self.lid.as_ref()?;
         let speech = lid.speech(audio).unwrap_or_else(|| audio.to_vec());
         if speech.len() < 16_000 / 4 {
             return None;
         }
-        let mut probs = lid.predict_parallel(&speech, Mode::Fast);
+        let mut probs = lid.predict_parallel(&speech, mode);
         if !allowed.is_empty() {
             let refs: Vec<&str> = allowed.iter().map(|s| s.as_str()).collect();
             probs = lid.restrict(&probs, &refs);
@@ -130,7 +139,7 @@ impl Engine {
             }
             return Some((lang, prob));
         }
-        fallback_lang(allowed).map(|lang| (lang, 0.0))
+        None
     }
 }
 
@@ -151,6 +160,13 @@ fn detect_langs(preferred: &[String]) -> Vec<String> {
 }
 
 fn fallback_lang(allowed: &[String]) -> Option<String> {
+    // A failed detection used to pick the first preferred language. With Arabic
+    // first, English speech was locked in as Arabic.
+    if allowed.iter().any(|lang| lang == "en")
+        && pack_for_lang("en").is_some_and(|pack| pack_ready(pack))
+    {
+        return Some("en".into());
+    }
     allowed
         .iter()
         .find(|lang| pack_for_lang(lang).is_some_and(|pack| pack_ready(pack)))
@@ -415,11 +431,19 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
 
                 if !session_ready && session_lang == "auto" {
                     let audio = segment_audio(&buffer, follow_focus, segment_at);
+                    let elapsed = started.elapsed().as_secs_f32();
                     let enough = audio.len() >= 16_000 && speech_seen;
-                    let timeout = started.elapsed().as_secs_f32() > 3.5 && audio.len() > 8_000;
+                    let timeout = elapsed > 3.5 && audio.len() > 8_000;
                     if enough || timeout {
-                        let detected = engine
-                            .detect_language(audio, &allowed_langs)
+                        let mode = if timeout { Mode::Exact } else { Mode::Fast };
+                        let guess = engine.detect_language_mode(audio, &allowed_langs, mode);
+                        let confident = guess.as_ref().is_some_and(|(_, prob)| *prob >= 0.58);
+                        // One second of speech is often too little to tell English from Arabic.
+                        // Keep listening until the guess is clear, or until the 3.5s detection window ends.
+                        if !confident && !timeout {
+                            continue;
+                        }
+                        let detected = guess
                             .map(|(c, _)| models::normalize_lang(&c))
                             .filter(|c| pack_for_lang(c).is_some())
                             .or_else(|| fallback_lang(&allowed_langs))
@@ -619,6 +643,9 @@ fn apply_events(
             Event::Replace(words) => {
                 *committed = join_words(&words);
                 partial.clear();
+                let _ = evt.send(EngineEvt::ReplaceAll {
+                    text: committed.clone(),
+                });
                 let _ = evt.send(EngineEvt::Partial(committed.clone()));
             }
             Event::Partial { open, tail } => {
