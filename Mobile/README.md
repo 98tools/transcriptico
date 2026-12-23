@@ -38,7 +38,7 @@ npx expo prebuild --platform ios
 npx expo run:ios
 ```
 
-The iOS keyboard target is generated from `targets/keyboard` during prebuild.
+`npm install` patches ExpoModulesJSI so the iOS build succeeds on Xcode 26.2 and newer. The iOS keyboard target is generated from `targets/keyboard` during prebuild. GitHub release builds then run `scripts/prepare-ios-unsigned.py` so the generated project can compile without an Apple team.
 
 `scripts/fetch-tinyasr.sh` checks out the same TinyASR revision used by the Windows and Linux apps.
 

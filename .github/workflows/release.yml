@@ -376,6 +376,8 @@ jobs:
           test -f Mobile/modules/transcriptico/ios/Transcriptico.podspec
           test -f Mobile/modules/transcriptico/ios/TranscripticoModule.swift
           test -f Mobile/targets/keyboard/KeyboardViewController.swift
+          grep -q 'let slotPointer = UncheckedSendable(slot)' \
+            Mobile/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift
 
       - name: Build the iOS engine
         working-directory: Mobile
@@ -384,9 +386,13 @@ jobs:
       - name: Build the release app
         working-directory: Mobile
         run: |
+          set -euo pipefail
           CI=1 npx expo prebuild --platform ios
+          python3 scripts/prepare-ios-unsigned.py
           test -f modules/transcriptico/ios/libtranscriptico_engine.a
           test -f ios/transcriptico.xcworkspace/contents.xcworkspacedata
+          log="${RUNNER_TEMP}/transcriptico-ios-xcodebuild.log"
+          set +e
           xcodebuild \
             -workspace ios/transcriptico.xcworkspace \
             -scheme transcriptico \
@@ -397,8 +403,18 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_ENTITLEMENTS="" \
             DEVELOPMENT_TEAM="" \
-            build
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build | tee "$log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "xcodebuild failed with status $status" >&2
+            grep -E "error:|fatal error:|BUILD FAILED|The following build commands failed|Undefined symbols|Signing for|PhaseScriptExecution" "$log" | tail -n 80 >&2 || true
+            exit "$status"
+          fi
 
       - name: Stage the release file
         run: |

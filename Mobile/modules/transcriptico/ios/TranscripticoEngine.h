@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#include <stddef.h>
 
 void transcriptico_set_models_dir(const char *path);
 void transcriptico_set_preferred(const char *json);

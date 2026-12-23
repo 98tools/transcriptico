@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const {
   withDangerousMod,
+  withFinalizedMod,
   withGradleProperties,
   withInfoPlist,
   withEntitlementsPlist,
@@ -59,6 +60,24 @@ function withTranscriptico(config) {
       const sdk = androidSdkDir();
       if (sdk) {
         fs.writeFileSync(path.join(mod.modRequest.platformProjectRoot, "local.properties"), `sdk.dir=${sdk}\n`);
+      }
+      return mod;
+    },
+  ]);
+  config = withFinalizedMod(config, [
+    "ios",
+    async (mod) => {
+      const pbxproj = path.join(
+        mod.modRequest.platformProjectRoot,
+        "transcriptico.xcodeproj",
+        "project.pbxproj",
+      );
+      if (fs.existsSync(pbxproj)) {
+        const original = fs.readFileSync(pbxproj, "utf8");
+        const next = original.replace(/^[ \t]*DevelopmentTeam = undefined;\n/gm, "");
+        if (next !== original) {
+          fs.writeFileSync(pbxproj, next);
+        }
       }
       return mod;
     },

@@ -5,6 +5,7 @@ module.exports = {
   displayName: "transcriptico",
   bundleIdentifier: ".keyboard",
   deploymentTarget: "16.4",
+  frameworks: ["UIKit"],
   entitlements: {
     "com.apple.security.application-groups": ["group.tools98.transcriptico"],
   },
