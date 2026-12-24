@@ -349,6 +349,7 @@ Present on Android and iOS.
 
 - The phone app keeps the same recognition, languages, typing modes, language correction, settings, downloads, and optional history.
 - Android types into another app through the transcriptico accessibility service, and keeps a dictate overlay above other apps.
+- The Android overlay stays a small circular mic button while it is idle, so it does not cover the screen. Tapping the circle opens a compact transparent control with the live transcript, language chips, **Dictate** or **Done**, **Cancel**, **Copy**, and a close button. After dictation ends, the control collapses back to the circle. The close button collapses it immediately. If the expanded control is left idle, it collapses on its own. The circle can be dragged. A long press on the circle hides the overlay until transcriptico is opened again.
 - iOS types into another app through the transcriptico keyboard. The keyboard asks the app to run recognition, then inserts the committed text.
 - **Start with Windows** is **Start with the phone** on Android and **Start at login** on iOS. On Android it starts the dictate overlay after the phone starts. On iOS the keyboard remains the dictate control after the phone starts.
 - Esc is the **Cancel** button. The tray menu is the Settings and History screens, plus **Download all language packs**.

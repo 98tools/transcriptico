@@ -32,11 +32,8 @@ class KeyboardViewController: UIInputViewController {
 
     let dictate = UIButton(type: .system)
     dictate.setTitle("Dictate", for: .normal)
+    dictate.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
     dictate.addTarget(self, action: #selector(toggleDictate), for: .touchUpInside)
-
-    let done = UIButton(type: .system)
-    done.setTitle("Done", for: .normal)
-    done.addTarget(self, action: #selector(finishDictate), for: .touchUpInside)
 
     let cancel = UIButton(type: .system)
     cancel.setTitle("Cancel", for: .normal)
@@ -50,9 +47,10 @@ class KeyboardViewController: UIInputViewController {
     nextKeyboard.setTitle("Next", for: .normal)
     nextKeyboard.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
 
-    let row = UIStackView(arrangedSubviews: [dictate, done, cancel, copy, nextKeyboard])
+    let row = UIStackView(arrangedSubviews: [dictate, cancel, copy, nextKeyboard])
     row.axis = .horizontal
     row.distribution = .fillEqually
+    row.spacing = 8
 
     stack.addArrangedSubview(status)
     stack.addArrangedSubview(transcript)
@@ -89,10 +87,6 @@ class KeyboardViewController: UIInputViewController {
   @objc private func toggleDictate() {
     send("toggle")
     openAppIfNeeded()
-  }
-
-  @objc private func finishDictate() {
-    send("toggle")
   }
 
   @objc private func cancelDictate() {

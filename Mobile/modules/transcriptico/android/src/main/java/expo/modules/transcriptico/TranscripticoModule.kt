@@ -121,9 +121,11 @@ class TranscripticoModule : Module() {
       val context = appContext.reactContext ?: return@AsyncFunction Unit
       if (visible) {
         if (!Settings.canDrawOverlays(context)) return@AsyncFunction Unit
+        if (OverlayService.dismissedUntilForeground) return@AsyncFunction Unit
         val intent = Intent(context, OverlayService::class.java)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
       } else {
+        OverlayService.dismissedUntilForeground = false
         context.stopService(Intent(context, OverlayService::class.java))
       }
       Unit
