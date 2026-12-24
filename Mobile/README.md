@@ -4,7 +4,7 @@ Expo React Native speech-to-text for Android and iOS. The recognition logic matc
 
 ## Use
 
-1. Open transcriptico. The first launch downloads the shared models and the English pack.
+1. Open transcriptico. The first launch downloads the shared models and the English pack. On Android the Dictate, History, and Settings screens sit in the bottom bar.
 2. Tap **Dictate**, or use the floating mic circle on Android and the transcriptico keyboard on iOS while you are in another app. The Android circle appears only while the keyboard is open, then opens a compact transparent control. Close it, or wait for it to collapse after dictation.
 3. Speak. Finished sentences are written into the text box. The in-app text box receives them when dictation starts inside transcriptico.
 4. Correct the language from the language chips while dictation is running. **Any** detects any language for the current dictation.

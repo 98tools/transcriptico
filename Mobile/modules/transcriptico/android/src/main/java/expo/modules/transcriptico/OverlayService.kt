@@ -379,19 +379,19 @@ class OverlayService : Service() {
 
   private fun paint() {
     val dark = isDark()
-    panel?.background = roundRect(if (dark) Color.parseColor("#CC1C1C1E") else Color.parseColor("#CCFFFFFF"), dp(22).toFloat())
+    panel?.background = roundRect(if (dark) Color.parseColor("#F2171E2B") else Color.parseColor("#F2FFFFFF"), dp(28).toFloat())
     fab?.background = oval(fabColor())
-    val text = if (dark) Color.parseColor("#F5F5F5") else Color.parseColor("#1A1A1A")
-    val muted = if (dark) Color.parseColor("#C8C8C8") else Color.parseColor("#4A4A4A")
+    val text = if (dark) Color.parseColor("#E6EAF2") else Color.parseColor("#1A1C1E")
+    val muted = if (dark) Color.parseColor("#B4BCCB") else Color.parseColor("#4B5563")
     statusView?.setTextColor(muted)
     transcriptView?.setTextColor(text)
     closeButton?.setTextColor(text)
-    dictateButton?.setTextColor(Color.WHITE)
-    dictateButton?.background = roundRect(Color.parseColor("#E0005FB8"), dp(18).toFloat())
+    dictateButton?.setTextColor(if (dark) Color.parseColor("#003258") else Color.WHITE)
+    dictateButton?.background = roundRect(if (dark) Color.parseColor("#8ECAFF") else Color.parseColor("#1565C0"), dp(20).toFloat())
     cancelButton?.setTextColor(text)
     copyButton?.setTextColor(text)
-    cancelButton?.background = roundRect(if (dark) Color.parseColor("#33FFFFFF") else Color.parseColor("#22000000"), dp(18).toFloat())
-    copyButton?.background = roundRect(if (dark) Color.parseColor("#33FFFFFF") else Color.parseColor("#22000000"), dp(18).toFloat())
+    cancelButton?.background = roundRect(if (dark) Color.parseColor("#232C3B") else Color.parseColor("#E7EEF7"), dp(20).toFloat())
+    copyButton?.background = roundRect(if (dark) Color.parseColor("#232C3B") else Color.parseColor("#E7EEF7"), dp(20).toFloat())
   }
 
   private fun chip(label: String, selected: Boolean, onClick: () -> Unit): TextView {
@@ -399,10 +399,24 @@ class OverlayService : Service() {
     return TextView(this).apply {
       text = label
       textSize = 13f
-      setTextColor(if (dark) Color.WHITE else Color.parseColor("#1A1A1A"))
+      setTextColor(
+        if (selected) {
+          if (dark) Color.parseColor("#003258") else Color.WHITE
+        } else if (dark) {
+          Color.parseColor("#E6EAF2")
+        } else {
+          Color.parseColor("#1A1C1E")
+        },
+      )
       setPadding(dp(12), dp(8), dp(12), dp(8))
       background = roundRect(
-        if (selected) Color.parseColor("#CC005FB8") else if (dark) Color.parseColor("#33FFFFFF") else Color.parseColor("#22000000"),
+        if (selected) {
+          if (dark) Color.parseColor("#8ECAFF") else Color.parseColor("#1565C0")
+        } else if (dark) {
+          Color.parseColor("#232C3B")
+        } else {
+          Color.parseColor("#E7EEF7")
+        },
         dp(16).toFloat(),
       )
       setOnClickListener { onClick() }
@@ -525,7 +539,7 @@ class OverlayService : Service() {
     return (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
   }
 
-  private fun fabColor(): Int = Color.parseColor("#E0005FB8")
+  private fun fabColor(): Int = Color.parseColor("#1565C0")
 
   private fun panelWidth(): Int {
     val screen = resources.displayMetrics.widthPixels

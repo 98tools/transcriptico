@@ -1,8 +1,10 @@
+import { MaterialIcons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
   BackHandler,
+  Image,
   KeyboardAvoidingView,
   Linking,
   Platform,
@@ -23,7 +25,8 @@ import { HistoryEntry, clearHistory, loadHistory, removeHistory } from "./src/hi
 import { LANGUAGES, packsForLangs } from "./src/languages";
 import { downloadAll, downloadPacks, packReady } from "./src/models";
 import { fsPath, modelsDir } from "./src/storage";
-import { isRtl, themeFor } from "./src/theme";
+import { Theme, isRtl, themeFor } from "./src/theme";
+import { AppBar, BottomNav, Card, CheckBox, FilledButton, Slider, StatusChip, TonalButton, ripple } from "./src/ui";
 
 type Screen = "home" | "settings" | "history";
 
@@ -106,45 +109,38 @@ function Root() {
   if (!config || !view) {
     return (
       <SafeAreaView style={styles.screen}>
+        <StatusBar style={theme.dark ? "light" : "dark"} />
         <View style={styles.boot}>
-          <View style={styles.bootMark}>
-            <Text style={styles.bootMarkText}>t</Text>
-          </View>
-          <Text style={styles.title}>transcriptico</Text>
-          <Text style={styles.muted}>Preparing models…</Text>
+          <Image source={require("./assets/icon.png")} style={styles.bootLogo} />
+          <Text style={styles.bootTitle}>transcriptico</Text>
+          <Text style={styles.muted}>Preparing on-device models…</Text>
         </View>
       </SafeAreaView>
     );
   }
 
+  const subtitle =
+    screen === "home"
+      ? view.dictating
+        ? view.language
+        : preferredLabel(config)
+      : screen === "settings"
+        ? "Languages, silence stop, and history"
+        : `${history.length} saved dictation${history.length === 1 ? "" : "s"}`;
+
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
       <StatusBar style={theme.dark ? "light" : "dark"} />
-      <View style={styles.header}>
-        {screen === "home" ? (
-          <Text style={styles.title}>transcriptico</Text>
-        ) : (
-          <Pressable onPress={() => setScreen("home")} hitSlop={12} style={styles.back}>
-            <Text style={styles.link}>Back</Text>
-          </Pressable>
-        )}
-        <Text style={styles.headerTitle}>{screen === "home" ? "" : screen === "settings" ? "Settings" : "History"}</Text>
-        {screen === "home" ? (
-          <View style={styles.headerButtons}>
-            <Pressable onPress={() => setScreen("settings")} hitSlop={10} style={styles.headerChip}>
-              <Text style={styles.link}>Settings</Text>
-            </Pressable>
-            <Pressable onPress={() => setScreen("history")} hitSlop={10} style={styles.headerChip}>
-              <Text style={styles.link}>History</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
-      </View>
+      <AppBar
+        theme={theme}
+        title={screen === "home" ? "transcriptico" : screen === "settings" ? "Settings" : "History"}
+        subtitle={subtitle}
+        onBack={screen === "home" ? undefined : () => setScreen("home")}
+      />
 
       {screen === "home" && (
         <Home
+          theme={theme}
           themeStyles={styles}
           view={view}
           field={field}
@@ -172,9 +168,9 @@ function Root() {
 
       {screen === "settings" && (
         <SettingsScreen
+          theme={theme}
           themeStyles={styles}
           config={config}
-          onClose={() => setScreen("home")}
           onSaved={async (next) => {
             setConfig(next);
             controller.current?.setConfig(next);
@@ -186,6 +182,7 @@ function Root() {
 
       {screen === "history" && (
         <HistoryScreen
+          theme={theme}
           themeStyles={styles}
           entries={history}
           selected={selected}
@@ -208,14 +205,18 @@ function Root() {
             setHistory(await clearHistory());
             setSelected(0);
           }}
-          onClose={() => setScreen("home")}
         />
       )}
+
+      <SafeAreaView edges={["bottom"]} style={{ backgroundColor: theme.nav }}>
+        <BottomNav theme={theme} screen={screen} onChange={setScreen} />
+      </SafeAreaView>
     </SafeAreaView>
   );
 }
 
 function Home(props: {
+  theme: Theme;
   themeStyles: ReturnType<typeof makeStyles>;
   view: DictationView;
   field: string;
@@ -230,96 +231,106 @@ function Home(props: {
   onAny: () => void;
   onMenu: () => void;
 }) {
-  const { themeStyles: styles, view } = props;
-  const shown = view.transcript || (view.dictating ? "Listening…" : "Tap the mic, then speak.");
+  const { theme, themeStyles: styles, view } = props;
+  const shown = view.transcript || (view.dictating ? "Listening…" : "Tap Dictate, then speak.");
   const visibleLangs = view.languages.slice(0, 4);
   const extra = view.languages.slice(4);
+  const actionLabel = view.mode === "error" ? "Close" : view.dictating ? "Done" : "Dictate";
   return (
     <KeyboardAvoidingView style={styles.body} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <View style={styles.statusRow}>
-        <View style={[styles.dot, view.dictating && styles.dotLive]} />
-        <Text style={styles.status}>{view.status}</Text>
-      </View>
+      <StatusChip theme={theme} label={view.status} live={view.dictating} />
       {view.progress != null && (
         <View style={styles.barTrack}>
           <View style={[styles.barFill, { width: `${Math.round(view.progress * 100)}%` }]} />
         </View>
       )}
-      <ScrollView style={styles.transcriptBox} contentContainerStyle={styles.transcriptPad}>
-        <Text style={[styles.transcript, isRtl(shown) && styles.rtl]} selectable>
-          {shown}
-        </Text>
-      </ScrollView>
+      <Card theme={theme} style={styles.transcriptCard}>
+        <Text style={styles.cardLabel}>Live transcript</Text>
+        <ScrollView style={styles.transcriptBox} contentContainerStyle={styles.transcriptPad}>
+          <Text style={[styles.transcript, isRtl(shown) && styles.rtl]} selectable>
+            {shown}
+          </Text>
+        </ScrollView>
+      </Card>
       {view.mode === "listening" && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.langChips}>
-          {visibleLangs.map((lang) => (
-            <Pressable
-              key={lang.code}
-              onPress={() => props.onLang(lang.code)}
-              style={[styles.chip, view.languageCode === lang.code && !view.detectAny && styles.chipOn]}
-            >
-              <Text style={[styles.chipText, view.languageCode === lang.code && !view.detectAny && styles.chipTextOn]}>
-                {lang.name}
-              </Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={props.onAny} style={[styles.chip, view.detectAny && styles.chipOn]}>
+          {visibleLangs.map((lang) => {
+            const on = view.languageCode === lang.code && !view.detectAny;
+            return (
+              <Pressable
+                key={lang.code}
+                onPress={() => props.onLang(lang.code)}
+                android_ripple={ripple(theme)}
+                style={[styles.chip, on && styles.chipOn]}
+              >
+                <Text style={[styles.chipText, on && styles.chipTextOn]}>{lang.name}</Text>
+              </Pressable>
+            );
+          })}
+          <Pressable onPress={props.onAny} android_ripple={ripple(theme)} style={[styles.chip, view.detectAny && styles.chipOn]}>
             <Text style={[styles.chipText, view.detectAny && styles.chipTextOn]}>Any</Text>
           </Pressable>
           {extra.length > 0 && (
-            <Pressable onPress={props.onMenu} style={styles.chip}>
-              <Text style={styles.chipText}>More</Text>
+            <Pressable onPress={props.onMenu} android_ripple={ripple(theme)} style={styles.chip}>
+              <Text style={styles.chipText}>{props.menuOpen ? "Less" : "More"}</Text>
             </Pressable>
           )}
         </ScrollView>
       )}
-      {props.menuOpen && (
-        <ScrollView style={styles.menu}>
-          {extra.map((lang) => (
-            <Pressable key={lang.code} onPress={() => props.onLang(lang.code)} style={styles.menuRow}>
-              <Text style={styles.text}>{lang.name}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+      {props.menuOpen && extra.length > 0 && (
+        <Card theme={theme}>
+          <ScrollView style={styles.menu}>
+            {extra.map((lang) => (
+              <Pressable key={lang.code} onPress={() => props.onLang(lang.code)} android_ripple={ripple(theme)} style={styles.menuRow}>
+                <Text style={styles.text}>{lang.name}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </Card>
       )}
-      <TextInput
-        style={[styles.field, isRtl(props.field) && styles.rtl]}
-        multiline
-        value={props.field}
-        onChangeText={props.onField}
-        placeholder="Text box"
-        placeholderTextColor="#888"
-      />
+      <Card theme={theme} style={styles.fieldCard}>
+        <Text style={styles.cardLabel}>Text box</Text>
+        <TextInput
+          style={[styles.field, isRtl(props.field) && styles.rtl]}
+          multiline
+          value={props.field}
+          onChangeText={props.onField}
+          placeholder="Dictation appears here when you start inside transcriptico"
+          placeholderTextColor={theme.muted}
+        />
+      </Card>
       <View style={styles.dictateBar}>
-        {view.dictating ? (
-          <Pressable style={styles.sideAction} onPress={props.onCancel}>
-            <Text style={styles.text}>Cancel</Text>
+        <View style={styles.sideSlot}>
+          {view.dictating ? (
+            <TonalButton theme={theme} label="Cancel" icon="close" onPress={props.onCancel} />
+          ) : (
+            <TonalButton theme={theme} label={props.copied ? "Copied" : "Copy"} icon="content-copy" onPress={props.onCopy} />
+          )}
+        </View>
+        <View style={styles.micWrap}>
+          <Pressable
+            android_ripple={{ color: "rgba(255,255,255,0.24)", borderless: true }}
+            style={[styles.mic, view.dictating && styles.micLive]}
+            onPress={view.mode === "error" ? props.onDone : props.onDictate}
+          >
+            <MaterialIcons name={view.dictating ? "stop" : view.mode === "error" ? "close" : "mic"} size={32} color="#FFFFFF" />
           </Pressable>
-        ) : (
-          <Pressable style={styles.sideAction} onPress={props.onCopy}>
-            <Text style={styles.text}>{props.copied ? "Copied" : "Copy"}</Text>
-          </Pressable>
-        )}
-        <Pressable
-          style={[styles.mic, view.dictating && styles.micLive]}
-          onPress={view.mode === "error" ? props.onDone : props.onDictate}
-        >
-          <Text style={styles.micText}>{view.mode === "error" ? "Close" : view.dictating ? "Done" : "Dictate"}</Text>
-        </Pressable>
-        {view.dictating ? (
-          <Pressable style={styles.sideAction} onPress={props.onCopy}>
-            <Text style={styles.text}>{props.copied ? "Copied" : "Copy"}</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.sideAction} />
-        )}
+          <Text style={styles.micCaption}>{actionLabel}</Text>
+        </View>
+        <View style={styles.sideSlot}>
+          {view.dictating ? (
+            <TonalButton theme={theme} label={props.copied ? "Copied" : "Copy"} icon="content-copy" onPress={props.onCopy} />
+          ) : (
+            <View style={styles.sidePlaceholder} />
+          )}
+        </View>
       </View>
-      <PermissionNotes styles={styles} />
+      <PermissionNotes theme={theme} styles={styles} />
     </KeyboardAvoidingView>
   );
 }
 
-function PermissionNotes({ styles }: { styles: ReturnType<typeof makeStyles> }) {
+function PermissionNotes({ theme, styles }: { theme: Theme; styles: ReturnType<typeof makeStyles> }) {
   const [overlay, setOverlay] = useState(true);
   const [accessibility, setAccessibility] = useState(true);
   const [keyboard, setKeyboard] = useState(true);
@@ -341,37 +352,42 @@ function PermissionNotes({ styles }: { styles: ReturnType<typeof makeStyles> }) 
   if (Platform.OS === "ios" && keyboard) return null;
   if (Platform.OS !== "android" && Platform.OS !== "ios") return null;
   return (
-    <View style={styles.note}>
-      <Text style={styles.noteTitle}>Use transcriptico in other apps</Text>
+    <Card theme={theme} style={styles.note}>
+      <Text style={styles.noteTitle}>Finish setup</Text>
+      <Text style={styles.muted}>Allow these so dictation can type into other apps.</Text>
       {Platform.OS === "android" && !overlay && (
-        <Pressable style={styles.noteRow} onPress={() => void Transcriptico.openOverlaySettings()}>
-          <Text style={styles.text}>Allow the floating mic button</Text>
+        <Pressable style={styles.noteRow} android_ripple={ripple(theme)} onPress={() => void Transcriptico.openOverlaySettings()}>
+          <MaterialIcons name="picture-in-picture-alt" size={22} color={theme.accent} />
+          <Text style={[styles.text, { flex: 1 }]}>Display over other apps</Text>
           <Text style={styles.link}>Allow</Text>
         </Pressable>
       )}
       {Platform.OS === "android" && !accessibility && (
-        <Pressable style={styles.noteRow} onPress={() => void Transcriptico.openAccessibilitySettings()}>
-          <Text style={styles.text}>Turn on typing into other apps</Text>
+        <Pressable style={styles.noteRow} android_ripple={ripple(theme)} onPress={() => void Transcriptico.openAccessibilitySettings()}>
+          <MaterialIcons name="accessibility" size={22} color={theme.accent} />
+          <Text style={[styles.text, { flex: 1 }]}>Type into other apps</Text>
           <Text style={styles.link}>Open</Text>
         </Pressable>
       )}
       {Platform.OS === "ios" && !keyboard && (
-        <Pressable style={styles.noteRow} onPress={() => void Transcriptico.openKeyboardSettings()}>
-          <Text style={styles.text}>Add the transcriptico keyboard</Text>
+        <Pressable style={styles.noteRow} android_ripple={ripple(theme)} onPress={() => void Transcriptico.openKeyboardSettings()}>
+          <MaterialIcons name="keyboard" size={22} color={theme.accent} />
+          <Text style={[styles.text, { flex: 1 }]}>Add the transcriptico keyboard</Text>
           <Text style={styles.link}>Open</Text>
         </Pressable>
       )}
-    </View>
+    </Card>
   );
 }
 
 function SettingsScreen(props: {
+  theme: Theme;
   themeStyles: ReturnType<typeof makeStyles>;
   config: Config;
-  onClose: () => void;
   onSaved: (config: Config) => Promise<void>;
 }) {
   const styles = props.themeStyles;
+  const theme = props.theme;
   const [checked, setChecked] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const lang of LANGUAGES) {
@@ -431,67 +447,83 @@ function SettingsScreen(props: {
     <View style={styles.body}>
       <ScrollView style={styles.settingsScroll} contentContainerStyle={styles.settingsPad}>
         <Text style={styles.section}>Languages</Text>
-        {order.selected.map((lang) => (
-          <LangRow key={lang.code} lang={lang} checked={!!checked[lang.code]} styles={styles} onToggle={() => setChecked((prev) => ({ ...prev, [lang.code]: !prev[lang.code] }))} />
-        ))}
-        {order.selected.length > 0 && order.rest.length > 0 && <View style={styles.divider} />}
-        {order.rest.map((lang) => (
-          <LangRow key={lang.code} lang={lang} checked={!!checked[lang.code]} styles={styles} onToggle={() => setChecked((prev) => ({ ...prev, [lang.code]: !prev[lang.code] }))} />
-        ))}
+        <Card theme={theme}>
+          {order.selected.map((lang) => (
+            <LangRow
+              key={lang.code}
+              lang={lang}
+              checked={!!checked[lang.code]}
+              theme={theme}
+              styles={styles}
+              onToggle={() => setChecked((prev) => ({ ...prev, [lang.code]: !prev[lang.code] }))}
+            />
+          ))}
+          {order.selected.length > 0 && order.rest.length > 0 && <View style={styles.divider} />}
+          {order.rest.map((lang) => (
+            <LangRow
+              key={lang.code}
+              lang={lang}
+              checked={!!checked[lang.code]}
+              theme={theme}
+              styles={styles}
+              onToggle={() => setChecked((prev) => ({ ...prev, [lang.code]: !prev[lang.code] }))}
+            />
+          ))}
+        </Card>
         <Text style={styles.section}>Dictation</Text>
-        <Row label="Stop automatically after silence" value={autoStop} onValue={setAutoStop} styles={styles} />
-        <View style={styles.stepper}>
-          <Text style={styles.muted}>Silence wait</Text>
-          <View style={styles.stepperControls}>
-            <Pressable style={styles.stepBtn} onPress={() => setSilence((n) => Math.max(1, n - 1))}>
-              <Text style={styles.text}>−</Text>
-            </Pressable>
-            <Text style={styles.stepValue}>{Math.round(silence)}s</Text>
-            <Pressable style={styles.stepBtn} onPress={() => setSilence((n) => Math.min(60, n + 1))}>
-              <Text style={styles.text}>+</Text>
-            </Pressable>
+        <Card theme={theme} style={styles.settingsCard}>
+          <Row label="Stop automatically after silence" value={autoStop} onValue={setAutoStop} styles={styles} theme={theme} />
+          <View style={styles.sliderBlock}>
+            <View style={styles.sliderHead}>
+              <Text style={styles.text}>Silence wait</Text>
+              <Text style={styles.muted}>{Math.round(silence)}s</Text>
+            </View>
+            <Slider theme={theme} value={silence} min={1} max={60} onChange={setSilence} />
           </View>
-        </View>
-        <Row
-          label={Platform.OS === "ios" ? "Start at login" : "Start with the phone"}
-          value={startOnBoot}
-          onValue={setStartOnBoot}
-          styles={styles}
-        />
-        <Row label="Type only new speech into each text box I tap" value={follow} onValue={setFollow} styles={styles} />
-        <Row
-          label="Return to the original text box when typing"
-          value={refocus && !follow}
-          onValue={(value) => {
-            if (!follow) setRefocus(value);
-          }}
-          styles={styles}
-        />
-        <Row label="Save dictation history" value={saveHistoryFlag} onValue={setSaveHistoryFlag} styles={styles} />
-        <Text style={styles.muted}>{status}</Text>
-        <Pressable
-          style={styles.secondary}
-          onPress={() =>
-            void downloadPacks(
-              packsForLangs(selectedCodes),
-              (progress) => setStatus(`Downloading ${progress.label}`),
-              setStatus,
-            )
-          }
-        >
-          <Text style={styles.text}>Download checked</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={() => void downloadAll((progress) => setStatus(`Downloading ${progress.label}`), setStatus)}>
-          <Text style={styles.text}>Download all language packs</Text>
-        </Pressable>
+          <Row
+            label={Platform.OS === "ios" ? "Start at login" : "Start with the phone"}
+            value={startOnBoot}
+            onValue={setStartOnBoot}
+            styles={styles}
+            theme={theme}
+          />
+          <Row label="Type only new speech into each text box I tap" value={follow} onValue={setFollow} styles={styles} theme={theme} />
+          <Row
+            label="Return to the original text box when typing"
+            value={refocus && !follow}
+            onValue={(value) => {
+              if (!follow) setRefocus(value);
+            }}
+            styles={styles}
+            theme={theme}
+          />
+          <Row label="Save dictation history" value={saveHistoryFlag} onValue={setSaveHistoryFlag} styles={styles} theme={theme} />
+        </Card>
+        <Text style={styles.section}>Language packs</Text>
+        <Card theme={theme} style={styles.settingsCard}>
+          <Text style={styles.muted}>{status}</Text>
+          <TonalButton
+            theme={theme}
+            label="Download checked"
+            icon="download"
+            onPress={() =>
+              void downloadPacks(
+                packsForLangs(selectedCodes),
+                (progress) => setStatus(`Downloading ${progress.label}`),
+                setStatus,
+              )
+            }
+          />
+          <TonalButton
+            theme={theme}
+            label="Download all language packs"
+            icon="cloud-download"
+            onPress={() => void downloadAll((progress) => setStatus(`Downloading ${progress.label}`), setStatus)}
+          />
+        </Card>
       </ScrollView>
       <View style={styles.footer}>
-        <Pressable style={styles.primary} onPress={() => void save()}>
-          <Text style={styles.primaryText}>Save</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={props.onClose}>
-          <Text style={styles.text}>Close</Text>
-        </Pressable>
+        <FilledButton theme={theme} label="Save" onPress={() => void save()} />
       </View>
     </View>
   );
@@ -500,17 +532,23 @@ function SettingsScreen(props: {
 function LangRow(props: {
   lang: { code: string; name: string; pack: string };
   checked: boolean;
+  theme: Theme;
   styles: ReturnType<typeof makeStyles>;
   onToggle: () => void;
 }) {
+  const ready = packReady(props.lang.pack);
   return (
-    <Pressable onPress={props.onToggle} style={props.styles.langItem}>
-      <View style={[props.styles.box, props.checked && props.styles.boxOn]} />
+    <Pressable onPress={props.onToggle} android_ripple={ripple(props.theme)} style={props.styles.langItem}>
+      <CheckBox theme={props.theme} checked={props.checked} />
       <View style={props.styles.langMeta}>
         <Text style={props.styles.text}>{props.lang.name}</Text>
         <Text style={props.styles.muted}>{props.lang.code}</Text>
       </View>
-      <Text style={props.styles.muted}>{packReady(props.lang.pack) ? "Ready" : "Download"}</Text>
+      <View style={[props.styles.readyChip, { backgroundColor: ready ? props.theme.accentContainer : props.theme.surfaceVariant }]}>
+        <Text style={[props.styles.readyText, { color: ready ? props.theme.onAccentContainer : props.theme.muted }]}>
+          {ready ? "Ready" : "Download"}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -520,16 +558,23 @@ function Row(props: {
   value: boolean;
   onValue: (value: boolean) => void;
   styles: ReturnType<typeof makeStyles>;
+  theme: Theme;
 }) {
   return (
     <View style={props.styles.switchRow}>
       <Text style={[props.styles.text, { flex: 1 }]}>{props.label}</Text>
-      <Switch value={props.value} onValueChange={props.onValue} />
+      <Switch
+        value={props.value}
+        onValueChange={props.onValue}
+        trackColor={{ false: props.theme.border, true: props.theme.accentContainer }}
+        thumbColor={props.value ? props.theme.accent : props.theme.surface}
+      />
     </View>
   );
 }
 
 function HistoryScreen(props: {
+  theme: Theme;
   themeStyles: ReturnType<typeof makeStyles>;
   entries: HistoryEntry[];
   selected: number;
@@ -538,18 +583,26 @@ function HistoryScreen(props: {
   onInsert: () => void;
   onDelete: () => void;
   onClear: () => void;
-  onClose: () => void;
 }) {
   const styles = props.themeStyles;
   const current = props.entries[props.selected];
+  if (props.entries.length === 0) {
+    return (
+      <View style={styles.empty}>
+        <MaterialIcons name="history" size={48} color={props.theme.muted} />
+        <Text style={styles.emptyTitle}>No saved dictations</Text>
+        <Text style={styles.muted}>Turn on Save dictation history in Settings to keep transcripts here.</Text>
+      </View>
+    );
+  }
   return (
     <View style={styles.body}>
-      <ScrollView style={styles.historyList}>
-        {props.entries.length === 0 && <Text style={styles.muted}>No saved dictations.</Text>}
+      <ScrollView style={styles.historyList} contentContainerStyle={styles.historyPad}>
         {props.entries.map((entry, index) => (
           <Pressable
             key={`${entry.when}-${index}`}
             onPress={() => props.onSelect(index)}
+            android_ripple={ripple(props.theme)}
             style={[styles.historyItem, props.selected === index && styles.historyItemOn]}
           >
             <Text style={styles.muted}>{entry.when}</Text>
@@ -559,78 +612,55 @@ function HistoryScreen(props: {
           </Pressable>
         ))}
       </ScrollView>
-      <ScrollView style={styles.transcriptBox} contentContainerStyle={styles.transcriptPad}>
-        <Text style={[styles.transcript, current && isRtl(current.text) && styles.rtl]} selectable>
-          {current?.text ?? "Select a dictation to read it."}
-        </Text>
-      </ScrollView>
-      <View style={styles.footer}>
-        <Pressable style={styles.secondary} onPress={props.onCopy}>
-          <Text style={styles.text}>Copy</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={props.onInsert}>
-          <Text style={styles.text}>Insert</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={props.onDelete}>
-          <Text style={styles.text}>Delete</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={props.onClear}>
-          <Text style={styles.text}>Clear</Text>
-        </Pressable>
+      <Card theme={props.theme} style={styles.transcriptCard}>
+        <Text style={styles.cardLabel}>Selected dictation</Text>
+        <ScrollView style={styles.transcriptBox} contentContainerStyle={styles.transcriptPad}>
+          <Text style={[styles.transcript, current && isRtl(current.text) && styles.rtl]} selectable>
+            {current?.text ?? "Select a dictation to read it."}
+          </Text>
+        </ScrollView>
+      </Card>
+      <View style={styles.historyActions}>
+        <TonalButton theme={props.theme} label="Copy" icon="content-copy" onPress={props.onCopy} />
+        <TonalButton theme={props.theme} label="Insert" icon="input" onPress={props.onInsert} />
+        <TonalButton theme={props.theme} label="Delete" icon="delete-outline" onPress={props.onDelete} />
+        <TonalButton theme={props.theme} label="Clear" icon="delete-sweep" onPress={props.onClear} />
       </View>
     </View>
   );
 }
 
-function makeStyles(theme: ReturnType<typeof themeFor>) {
+function makeStyles(theme: Theme) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: theme.bg },
-    boot: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10 },
-    bootMark: {
-      width: 64,
-      height: 64,
-      borderRadius: 32,
-      backgroundColor: theme.accent,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    bootMarkText: { color: theme.accentText, fontSize: 28, fontWeight: "700" },
-    header: {
-      paddingHorizontal: 16,
-      paddingVertical: 10,
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-    },
-    headerButtons: { flexDirection: "row", gap: 8 },
-    headerChip: { paddingHorizontal: 10, paddingVertical: 8 },
-    headerTitle: { color: theme.text, fontSize: 18, fontWeight: "700" },
-    headerSpacer: { width: 48 },
-    back: { minWidth: 48, paddingVertical: 8 },
-    title: { color: theme.text, fontSize: 24, fontWeight: "700" },
-    body: { flex: 1, paddingHorizontal: 16, gap: 12 },
-    statusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-    dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.border },
-    dotLive: { backgroundColor: theme.mic },
-    status: { color: theme.muted, fontSize: 14, flex: 1 },
+    boot: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, paddingHorizontal: 24 },
+    bootLogo: { width: 88, height: 88, borderRadius: 24 },
+    bootTitle: { color: theme.text, fontSize: 28, fontWeight: "600" },
+    body: { flex: 1, paddingHorizontal: 16, paddingBottom: 8, gap: 12 },
     text: { color: theme.text, fontSize: 16 },
-    muted: { color: theme.muted, fontSize: 13 },
-    link: { color: theme.accent, fontSize: 16, fontWeight: "600" },
-    transcriptBox: {
-      flex: 1,
-      minHeight: 96,
-      borderRadius: 18,
-      backgroundColor: theme.bgElev,
+    muted: { color: theme.muted, fontSize: 13, lineHeight: 18 },
+    link: { color: theme.accent, fontSize: 14, fontWeight: "700" },
+    cardLabel: {
+      color: theme.muted,
+      fontSize: 12,
+      fontWeight: "700",
+      letterSpacing: 0.4,
+      textTransform: "uppercase",
+      paddingHorizontal: 16,
+      paddingTop: 12,
     },
-    transcriptPad: { padding: 14 },
+    transcriptCard: { flex: 1, minHeight: 120 },
+    transcriptBox: { flex: 1 },
+    transcriptPad: { paddingHorizontal: 16, paddingVertical: 12 },
     transcript: { color: theme.text, fontSize: 20, lineHeight: 28 },
     rtl: { textAlign: "right", writingDirection: "rtl" },
+    fieldCard: { minHeight: 112 },
     field: {
-      minHeight: 110,
-      borderRadius: 18,
-      padding: 14,
+      minHeight: 72,
+      paddingHorizontal: 16,
+      paddingBottom: 14,
+      paddingTop: 8,
       color: theme.text,
-      backgroundColor: theme.bgElev,
       textAlignVertical: "top",
       fontSize: 16,
     },
@@ -640,94 +670,78 @@ function makeStyles(theme: ReturnType<typeof themeFor>) {
       justifyContent: "space-between",
       paddingBottom: 4,
     },
-    sideAction: { minWidth: 72, minHeight: 44, alignItems: "center", justifyContent: "center" },
+    sideSlot: { flex: 1, alignItems: "center" },
+    sidePlaceholder: { minHeight: 44 },
+    micWrap: { alignItems: "center", gap: 6 },
     mic: {
-      width: 88,
-      height: 88,
-      borderRadius: 44,
+      width: 72,
+      height: 72,
+      borderRadius: 36,
       backgroundColor: theme.accent,
       alignItems: "center",
       justifyContent: "center",
+      elevation: 4,
     },
     micLive: { backgroundColor: theme.mic },
-    micText: { color: "#ffffff", fontWeight: "700", fontSize: 15 },
+    micCaption: { color: theme.text, fontSize: 13, fontWeight: "700" },
     langChips: { gap: 8, paddingVertical: 2 },
     chip: {
       borderRadius: 18,
-      paddingHorizontal: 12,
+      paddingHorizontal: 14,
       paddingVertical: 8,
-      backgroundColor: theme.bgElev,
+      backgroundColor: theme.surfaceVariant,
     },
     chipOn: { backgroundColor: theme.accent },
-    chipText: { color: theme.text, fontSize: 14 },
-    chipTextOn: { color: theme.accentText, fontWeight: "700" },
-    menu: { maxHeight: 160, borderRadius: 14, backgroundColor: theme.bgElev },
-    menuRow: { paddingHorizontal: 14, paddingVertical: 12 },
-    divider: { height: 1, backgroundColor: theme.border, marginVertical: 8 },
-    box: { width: 22, height: 22, borderWidth: 2, borderColor: theme.text, borderRadius: 6 },
-    boxOn: { backgroundColor: theme.accent, borderColor: theme.accent },
-    switchRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
-    barTrack: { height: 8, backgroundColor: theme.border, borderRadius: 4, overflow: "hidden" },
-    barFill: { height: 8, backgroundColor: theme.accent },
-    note: { gap: 8, paddingBottom: 12 },
-    noteTitle: { color: theme.text, fontSize: 15, fontWeight: "700" },
+    chipText: { color: theme.text, fontSize: 14, fontWeight: "600" },
+    chipTextOn: { color: theme.accentText },
+    menu: { maxHeight: 160 },
+    menuRow: { paddingHorizontal: 16, paddingVertical: 14 },
+    divider: { height: StyleSheet.hairlineWidth, backgroundColor: theme.border, marginHorizontal: 16 },
+    switchRow: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingHorizontal: 16 },
+    barTrack: { height: 6, backgroundColor: theme.surfaceVariant, borderRadius: 3, overflow: "hidden" },
+    barFill: { height: 6, backgroundColor: theme.accent },
+    note: { padding: 16, gap: 10 },
+    noteTitle: { color: theme.text, fontSize: 16, fontWeight: "700" },
     noteRow: {
       minHeight: 48,
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      backgroundColor: theme.bgElev,
+      borderRadius: 12,
+      paddingHorizontal: 4,
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "space-between",
       gap: 12,
     },
     settingsScroll: { flex: 1 },
-    settingsPad: { paddingBottom: 16, gap: 8 },
-    section: { color: theme.text, fontSize: 18, fontWeight: "700", marginTop: 8 },
+    settingsPad: { paddingBottom: 16, gap: 10 },
+    settingsCard: { paddingVertical: 8, gap: 8 },
+    section: { color: theme.accent, fontSize: 13, fontWeight: "700", letterSpacing: 0.6, textTransform: "uppercase", marginTop: 6 },
     langItem: {
-      minHeight: 52,
+      minHeight: 56,
       flexDirection: "row",
       alignItems: "center",
       gap: 12,
+      paddingHorizontal: 16,
       paddingVertical: 8,
     },
     langMeta: { flex: 1 },
-    stepper: {
-      minHeight: 48,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-    },
-    stepperControls: { flexDirection: "row", alignItems: "center", gap: 10 },
-    stepBtn: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: theme.bgElev,
-    },
-    stepValue: { color: theme.text, fontSize: 16, minWidth: 36, textAlign: "center" },
-    footer: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 10 },
-    primary: {
-      backgroundColor: theme.accent,
-      paddingHorizontal: 18,
-      minHeight: 48,
-      borderRadius: 14,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    primaryText: { color: theme.accentText, fontWeight: "700", fontSize: 16 },
-    secondary: {
-      minHeight: 48,
-      paddingHorizontal: 14,
-      borderRadius: 14,
-      backgroundColor: theme.bgElev,
-      alignItems: "center",
-      justifyContent: "center",
-    },
+    readyChip: { borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4 },
+    readyText: { fontSize: 12, fontWeight: "700" },
+    sliderBlock: { paddingHorizontal: 16, paddingBottom: 8, gap: 4 },
+    sliderHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    footer: { paddingVertical: 10 },
     historyList: { maxHeight: 220 },
-    historyItem: { paddingVertical: 12, paddingHorizontal: 12, borderRadius: 14, gap: 4 },
-    historyItemOn: { backgroundColor: theme.bgElev },
+    historyPad: { gap: 6, paddingBottom: 4 },
+    historyItem: {
+      paddingVertical: 12,
+      paddingHorizontal: 14,
+      borderRadius: 16,
+      gap: 4,
+      backgroundColor: theme.surface,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.border,
+    },
+    historyItemOn: { backgroundColor: theme.accentContainer, borderColor: theme.accentContainer },
+    historyActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingBottom: 4 },
+    empty: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 10 },
+    emptyTitle: { color: theme.text, fontSize: 20, fontWeight: "600" },
   });
 }
