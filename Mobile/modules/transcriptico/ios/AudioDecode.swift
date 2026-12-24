@@ -100,7 +100,7 @@ enum AudioDecode {
     append("data")
     append32(dataSize)
     for sample in pcm {
-      let clipped = max(-1, min(1, sample))
+      let clipped = max(Float(-1), min(Float(1), sample))
       var value = Int16(clipped * 32767).littleEndian
       withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
     }

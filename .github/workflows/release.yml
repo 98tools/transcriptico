@@ -375,7 +375,12 @@ jobs:
         run: |
           test -f Mobile/modules/transcriptico/ios/Transcriptico.podspec
           test -f Mobile/modules/transcriptico/ios/TranscripticoModule.swift
+          test -f Mobile/modules/transcriptico/ios/TranscripticoEngine.swift
           test -f Mobile/targets/keyboard/KeyboardViewController.swift
+          if grep -q 'SWIFT_OBJC_BRIDGING_HEADER' Mobile/modules/transcriptico/ios/Transcriptico.podspec; then
+            echo "Transcriptico is a framework target and cannot use a Swift bridging header" >&2
+            exit 1
+          fi
           grep -q 'let slotPointer = UncheckedSendable(slot)' \
             Mobile/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift
 

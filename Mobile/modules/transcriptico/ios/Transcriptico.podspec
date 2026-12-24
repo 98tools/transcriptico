@@ -16,7 +16,6 @@ Pod::Spec.new do |s|
   s.frameworks = 'AVFoundation', 'UIKit'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_OBJC_BRIDGING_HEADER' => '$(PODS_TARGET_SRCROOT)/Transcriptico-Bridging-Header.h',
     'HEADER_SEARCH_PATHS' => '$(inherited) $(PODS_TARGET_SRCROOT)',
     'LIBRARY_SEARCH_PATHS' => '$(inherited) $(PODS_TARGET_SRCROOT)',
     'OTHER_LDFLAGS' => '$(inherited) -ltranscriptico_engine -lc++',

@@ -133,7 +133,10 @@ public class TranscripticoModule: Module {
       let lang = language.isEmpty ? "auto" : language
       let text = wav.path.withCString { wavPath in
         lang.withCString { langPtr in
-          String(cString: transcriptico_transcribe_file(wavPath, langPtr))
+          guard let result = transcriptico_transcribe_file(wavPath, langPtr) else {
+            return "error: Could not transcribe the audio file"
+          }
+          return String(cString: result)
         }
       }
       if text.hasPrefix("error:") {
