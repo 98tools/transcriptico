@@ -14,6 +14,7 @@ static STARTED: OnceLock<()> = OnceLock::new();
 static CMD_TX: Mutex<Option<Sender<EngineCmd>>> = Mutex::new(None);
 static EVT_RX: Mutex<Option<Receiver<EngineEvt>>> = Mutex::new(None);
 static LAST_EVENT: Mutex<Option<CString>> = Mutex::new(None);
+static LAST_FILE: Mutex<Option<CString>> = Mutex::new(None);
 
 fn ensure_runtime() {
     STARTED.get_or_init(|| {
@@ -146,7 +147,7 @@ pub extern "C" fn transcriptico_transcribe_file(path: *const c_char, language: *
     let result = engine::transcribe_file(std::path::Path::new(cstr(path)), cstr(language))
         .unwrap_or_else(|e| format!("error: {e}"));
     let json = CString::new(result).unwrap_or_else(|_| CString::new("error").unwrap());
-    let mut slot = LAST_EVENT.lock().unwrap();
+    let mut slot = LAST_FILE.lock().unwrap();
     *slot = Some(json);
     slot.as_ref().unwrap().as_ptr()
 }

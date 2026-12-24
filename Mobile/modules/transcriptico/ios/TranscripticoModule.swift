@@ -10,7 +10,7 @@ public class TranscripticoModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("Transcriptico")
-    Events("onEngine", "onFocus", "onDictate")
+    Events("onEngine", "onFocus", "onDictate", "onSharedAudio")
 
     OnCreate {
       self.startWaiter()
@@ -113,6 +113,33 @@ public class TranscripticoModule: Module {
     AsyncFunction("setStartOnBoot") { (_: Bool) in }
     AsyncFunction("copyText") { (text: String) in
       UIPasteboard.general.string = text
+    }
+    AsyncFunction("pickAudio") { () async -> [String: String]? in
+      await AudioPicker.shared.pick()
+    }
+    AsyncFunction("takeSharedAudio") { () -> [String: String]? in
+      SharedAudio.shared.take()
+    }
+    AsyncFunction("captureSharedAudio") { (path: String) -> [String: String]? in
+      let url = URL(fileURLWithPath: path.replacingOccurrences(of: "file://", with: ""))
+      SharedAudio.shared.capture(url)
+      return SharedAudio.shared.take()
+    }
+    AsyncFunction("transcribeFile") { (path: String, language: String) -> String in
+      let source = URL(fileURLWithPath: path.replacingOccurrences(of: "file://", with: ""))
+      let wav = FileManager.default.temporaryDirectory.appendingPathComponent("transcribe-\(Int(Date().timeIntervalSince1970)).wav")
+      defer { try? FileManager.default.removeItem(at: wav) }
+      try AudioDecode.toWav16kMono(source: source, dest: wav)
+      let lang = language.isEmpty ? "auto" : language
+      let text = wav.path.withCString { wavPath in
+        lang.withCString { langPtr in
+          String(cString: transcriptico_transcribe_file(wavPath, langPtr))
+        }
+      }
+      if text.hasPrefix("error:") {
+        throw NSError(domain: "transcriptico", code: 20, userInfo: [NSLocalizedDescriptionKey: String(text.dropFirst(6)).trimmingCharacters(in: .whitespaces)])
+      }
+      return text
     }
   }
 

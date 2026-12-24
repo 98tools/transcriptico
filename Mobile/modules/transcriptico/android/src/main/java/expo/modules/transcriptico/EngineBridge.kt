@@ -16,4 +16,5 @@ object EngineBridge {
   @JvmStatic external fun nativeDetectAny()
   @JvmStatic external fun nativeNewFocus()
   @JvmStatic external fun nativeWaitEvent(): String?
+  @JvmStatic external fun nativeTranscribeFile(path: String, language: String): String?
 }

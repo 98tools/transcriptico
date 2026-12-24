@@ -42,6 +42,15 @@ class TranscripticoModule extends NativeModule<TranscripticoModuleEvents> {
   async setOverlayState() {}
   async setStartOnBoot() {}
   async copyText() {}
+  async pickAudio() {
+    return null;
+  }
+  async takeSharedAudio() {
+    return null;
+  }
+  async transcribeFile() {
+    throw new Error("transcriptico recognition runs in the Android and iOS apps");
+  }
 }
 
 export default registerWebModule(TranscripticoModule, "Transcriptico");

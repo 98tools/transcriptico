@@ -129,3 +129,19 @@ pub extern "system" fn Java_expo_modules_transcriptico_EngineBridge_nativeWaitEv
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
+
+#[no_mangle]
+pub extern "system" fn Java_expo_modules_transcriptico_EngineBridge_nativeTranscribeFile(
+    mut env: JNIEnv,
+    _class: JClass,
+    path: JString,
+    language: JString,
+) -> jstring {
+    let path = jstr(&mut env, &path);
+    let language = jstr(&mut env, &language);
+    let text = crate::engine::transcribe_file(std::path::Path::new(&path), &language)
+        .unwrap_or_else(|e| format!("error: {e}"));
+    env.new_string(text)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}

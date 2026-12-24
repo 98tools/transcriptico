@@ -347,12 +347,15 @@ Present.
 
 Present on Android and iOS.
 
-- The phone app keeps the same recognition, languages, typing modes, language correction, settings, downloads, and optional history. Android uses a Material layout with Dictate, History, and Settings.
+- The phone app keeps the same recognition, languages, typing modes, language correction, settings, downloads, and optional history. Android uses a Material layout with Dictate, Files, History, and Settings.
 - Android types into another app through the transcriptico accessibility service, and keeps a dictate overlay above other apps.
 - The Android overlay appears only while the on-screen keyboard is open. While it is idle it stays a small circular app logo, so it does not cover the screen. Tapping the logo starts dictation, and tapping it again finishes dictation. The logo is brighter while dictation is on and more transparent while it is off. During dictation the logo pulses, a ring animates around it, and a live dot blinks. Pressing and holding the logo opens a compact transparent control with the live transcript, language chips, **Dictate** or **Done**, **Cancel**, **Copy**, **Hide**, and a close button. After dictation ends, an open control collapses back to the logo. The close button collapses it immediately. If the expanded control is left idle, it collapses on its own. The logo can be dragged. **Hide** hides the overlay until transcriptico is opened again. Closing the keyboard hides the overlay.
 - iOS types into another app through the transcriptico keyboard. The keyboard asks the app to run recognition, then inserts the committed text.
 - **Start with Windows** is **Start with the phone** on Android and **Start at login** on iOS. On Android it starts the dictate overlay after the phone starts. On iOS the keyboard remains the dictate control after the phone starts.
 - Esc is the **Cancel** button. The tray menu is the Settings and History screens, plus **Download all language packs**.
+- The phone app can transcribe audio files. This is separate from dictation and does not change the overlay or popup. The Files screen lets the user choose an audio file, shows progress, and shows the transcript with **Copy**. Recognition stays on the device.
+- Supported file types are the audio formats the phone can decode, including WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, AMR, 3GP, WebM, AIFF, CAF, and WMA when the system decoder supports them. Several files shared together are transcribed in order.
+- Other apps can share or open those audio files with transcriptico. The app appears in the system share list for those types. A shared file opens the Files screen and starts transcription.
 
 ## Future platform builds
 

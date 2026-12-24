@@ -12,3 +12,4 @@ void transcriptico_set_language(const char *code);
 void transcriptico_detect_any(void);
 void transcriptico_new_focus(void);
 const char *transcriptico_wait_event(void);
+const char *transcriptico_transcribe_file(const char *path, const char *language);

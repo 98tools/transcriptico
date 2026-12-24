@@ -49,11 +49,12 @@ export function AppBar(props: {
 
 export function BottomNav(props: {
   theme: Theme;
-  screen: "home" | "settings" | "history";
-  onChange: (screen: "home" | "settings" | "history") => void;
+  screen: "home" | "files" | "settings" | "history";
+  onChange: (screen: "home" | "files" | "settings" | "history") => void;
 }) {
-  const items: { id: "home" | "history" | "settings"; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
+  const items: { id: "home" | "files" | "history" | "settings"; label: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
     { id: "home", label: "Dictate", icon: "mic" },
+    { id: "files", label: "Files", icon: "audio-file" },
     { id: "history", label: "History", icon: "history" },
     { id: "settings", label: "Settings", icon: "settings" },
   ];

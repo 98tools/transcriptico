@@ -28,7 +28,7 @@ import { fsPath, modelsDir } from "./src/storage";
 import { Theme, isRtl, themeFor } from "./src/theme";
 import { AppBar, BottomNav, Card, CheckBox, FilledButton, Slider, StatusChip, TonalButton, ripple } from "./src/ui";
 
-type Screen = "home" | "settings" | "history";
+type Screen = "home" | "files" | "settings" | "history";
 
 export default function App() {
   return (
@@ -49,7 +49,12 @@ function Root() {
   const [selected, setSelected] = useState(0);
   const [copied, setCopied] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [fileName, setFileName] = useState("");
+  const [fileStatus, setFileStatus] = useState("Choose an audio file, or share one from another app.");
+  const [fileTranscript, setFileTranscript] = useState("");
+  const [fileBusy, setFileBusy] = useState(false);
   const controller = useRef<DictationController | null>(null);
+  const fileBusyRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -75,6 +80,7 @@ function Root() {
       } catch {
         // Overlay permission can be granted later from the home screen.
       }
+      await consumeSharedAudio();
     })();
     const appState = AppState.addEventListener("change", (state) => {
       if (state === "active") {
@@ -85,13 +91,84 @@ function Root() {
     });
     const sub = Linking.addEventListener("url", ({ url }) => {
       if (url.includes("dictate")) void controller.current?.toggle(true);
+      else if (url.startsWith("file:") || url.startsWith("content:")) void openSharedUrl(url);
+    });
+    const shared = Transcriptico.addListener("onSharedAudio", () => {
+      void consumeSharedAudio();
+    });
+    const active = AppState.addEventListener("change", (state) => {
+      if (state === "active") void consumeSharedAudio();
+    });
+    void Linking.getInitialURL().then((url) => {
+      if (url && (url.startsWith("file:") || url.startsWith("content:"))) void openSharedUrl(url);
     });
     return () => {
       alive = false;
       sub.remove();
+      shared.remove();
+      active.remove();
       appState.remove();
     };
   }, []);
+
+  async function transcribePaths(paths: string[], names: string[]) {
+    if (fileBusyRef.current) return;
+    fileBusyRef.current = true;
+    setFileBusy(true);
+    setScreen("files");
+    setFileTranscript("");
+    const parts: string[] = [];
+    try {
+      setFileStatus("Preparing models…");
+      for (let i = 0; i < 150 && !controller.current?.view.ready; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      if (!controller.current?.view.ready) {
+        throw new Error("Models are still preparing.");
+      }
+      for (let i = 0; i < paths.length; i += 1) {
+        const name = names[i] || `Audio ${i + 1}`;
+        setFileName(name);
+        setFileStatus(paths.length > 1 ? `Transcribing ${name} (${i + 1} of ${paths.length})…` : `Transcribing ${name}…`);
+        const text = (await Transcriptico.transcribeFile(paths[i], "auto")).trim();
+        if (text) parts.push(text);
+      }
+      const transcript = parts.join("\n\n");
+      setFileTranscript(transcript);
+      setFileStatus(transcript ? "Transcript ready." : "No speech was found in this audio.");
+    } catch (error) {
+      setFileStatus(error instanceof Error ? error.message : String(error));
+    } finally {
+      fileBusyRef.current = false;
+      setFileBusy(false);
+    }
+  }
+
+  async function consumeSharedAudio() {
+    try {
+      const shared = await Transcriptico.takeSharedAudio();
+      if (!shared?.path) return;
+      const paths = (shared.paths || shared.path).split("\n").filter(Boolean);
+      const names = (shared.names || shared.name).split("\n").filter(Boolean);
+      await transcribePaths(paths, names);
+    } catch {
+      // Sharing is optional until a file actually arrives.
+    }
+  }
+
+  async function openSharedUrl(url: string) {
+    try {
+      if (Transcriptico.captureSharedAudio) {
+        const captured = await Transcriptico.captureSharedAudio(url);
+        if (captured?.path) await transcribePaths([captured.path], [captured.name]);
+        return;
+      }
+      await consumeSharedAudio();
+    } catch (error) {
+      setScreen("files");
+      setFileStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -126,14 +203,18 @@ function Root() {
         : preferredLabel(config)
       : screen === "settings"
         ? "Languages, silence stop, and history"
-        : `${history.length} saved dictation${history.length === 1 ? "" : "s"}`;
+        : screen === "files"
+          ? "Transcribe audio files on this device"
+          : `${history.length} saved dictation${history.length === 1 ? "" : "s"}`;
 
   return (
     <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
       <StatusBar style={theme.dark ? "light" : "dark"} />
       <AppBar
         theme={theme}
-        title={screen === "home" ? "transcriptico" : screen === "settings" ? "Settings" : "History"}
+        title={
+          screen === "home" ? "transcriptico" : screen === "settings" ? "Settings" : screen === "files" ? "Files" : "History"
+        }
         subtitle={subtitle}
         onBack={screen === "home" ? undefined : () => setScreen("home")}
       />
@@ -176,6 +257,33 @@ function Root() {
             controller.current?.setConfig(next);
             await Transcriptico.setStartOnBoot(next.start_with_windows);
             await controller.current?.prepare();
+          }}
+        />
+      )}
+
+      {screen === "files" && (
+        <FilesScreen
+          theme={theme}
+          themeStyles={styles}
+          name={fileName}
+          status={fileStatus}
+          transcript={fileTranscript}
+          busy={fileBusy}
+          copied={copied}
+          onPick={async () => {
+            try {
+              const picked = await Transcriptico.pickAudio();
+              if (!picked?.path) return;
+              await transcribePaths([picked.path], [picked.name]);
+            } catch (error) {
+              setFileStatus(error instanceof Error ? error.message : String(error));
+            }
+          }}
+          onCopy={async () => {
+            if (!fileTranscript) return;
+            await Transcriptico.copyText(fileTranscript);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1200);
           }}
         />
       )}
@@ -626,6 +734,47 @@ function HistoryScreen(props: {
         <TonalButton theme={props.theme} label="Delete" icon="delete-outline" onPress={props.onDelete} />
         <TonalButton theme={props.theme} label="Clear" icon="delete-sweep" onPress={props.onClear} />
       </View>
+    </View>
+  );
+}
+
+function FilesScreen(props: {
+  theme: Theme;
+  themeStyles: ReturnType<typeof makeStyles>;
+  name: string;
+  status: string;
+  transcript: string;
+  busy: boolean;
+  copied: boolean;
+  onPick: () => void;
+  onCopy: () => void;
+}) {
+  const styles = props.themeStyles;
+  return (
+    <View style={styles.body}>
+      <Card theme={props.theme} style={styles.note}>
+        <Text style={styles.noteTitle}>Transcribe an audio file</Text>
+        <Text style={styles.muted}>
+          WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, AMR, 3GP, WebM, and other audio files the phone can open.
+        </Text>
+        <FilledButton theme={props.theme} label={props.busy ? "Transcribing…" : "Choose audio file"} onPress={props.onPick} disabled={props.busy} />
+        {props.name ? <Text style={styles.text}>{props.name}</Text> : null}
+        <Text style={styles.muted}>{props.status}</Text>
+      </Card>
+      <Card theme={props.theme} style={styles.transcriptCard}>
+        <Text style={styles.cardLabel}>File transcript</Text>
+        <ScrollView style={styles.transcriptBox} contentContainerStyle={styles.transcriptPad}>
+          <Text style={[styles.transcript, props.transcript && isRtl(props.transcript) && styles.rtl]} selectable>
+            {props.transcript || "The transcript will appear here."}
+          </Text>
+        </ScrollView>
+      </Card>
+      <TonalButton
+        theme={props.theme}
+        label={props.copied ? "Copied" : "Copy"}
+        icon="content-copy"
+        onPress={props.onCopy}
+      />
     </View>
   );
 }

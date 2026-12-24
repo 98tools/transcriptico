@@ -33,6 +33,16 @@ declare class TranscripticoModule extends NativeModule<TranscripticoModuleEvents
   setOverlayState(json: string): Promise<void>;
   setStartOnBoot(enabled: boolean): Promise<void>;
   copyText(text: string): Promise<void>;
+  pickAudio(): Promise<{ path: string; name: string } | null>;
+  takeSharedAudio(): Promise<{
+    path: string;
+    name: string;
+    count?: string;
+    paths?: string;
+    names?: string;
+  } | null>;
+  captureSharedAudio?(path: string): Promise<{ path: string; name: string } | null>;
+  transcribeFile(path: string, language: string): Promise<string>;
 }
 
 export default requireNativeModule<TranscripticoModule>("Transcriptico");

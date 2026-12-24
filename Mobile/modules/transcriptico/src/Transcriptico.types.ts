@@ -37,8 +37,13 @@ export type DictateEvent = {
   code?: string;
 };
 
+export type SharedAudioEvent = {
+  ready: boolean;
+};
+
 export type TranscripticoModuleEvents = {
   onEngine: (event: EngineEvent) => void;
   onFocus: (event: FocusEvent) => void;
   onDictate: (event: DictateEvent) => void;
+  onSharedAudio: (event: SharedAudioEvent) => void;
 };
