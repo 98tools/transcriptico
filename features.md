@@ -137,7 +137,7 @@ Present.
 
 - The user clicks into a text field, then starts dictation.
 - On Windows the global hotkey is **Ctrl+Shift+Space**. On Linux the global hotkey is **Ctrl+Alt+Space**. The same hotkey finishes an active dictation. The tray menu can also start or finish dictation. A left click on the tray icon toggles dictation.
-- On Android the reachable dictate control is the **Dictate** button in the app and the overlay button shown over other apps. On iOS it is the **Dictate** button in the app and on the transcriptico keyboard.
+- On Android the reachable dictate control is the **Dictate** button in the app and the overlay button shown over other apps while the keyboard is open. On iOS it is the **Dictate** button in the app and on the transcriptico keyboard.
 - Other platforms must offer an equivalent start and finish action that works while the user is in another app. Desktop platforms should keep a global shortcut. Phone and web builds should keep a clearly reachable dictate control.
 - If models are still being prepared, starting dictation shows a setup popup that says the models are still preparing, and does not start the microphone.
 - While dictation is active, **Esc** cancels it. On Windows, Esc is registered only during dictation.
@@ -349,7 +349,7 @@ Present on Android and iOS.
 
 - The phone app keeps the same recognition, languages, typing modes, language correction, settings, downloads, and optional history.
 - Android types into another app through the transcriptico accessibility service, and keeps a dictate overlay above other apps.
-- The Android overlay stays a small circular mic button while it is idle, so it does not cover the screen. Tapping the circle opens a compact transparent control with the live transcript, language chips, **Dictate** or **Done**, **Cancel**, **Copy**, and a close button. After dictation ends, the control collapses back to the circle. The close button collapses it immediately. If the expanded control is left idle, it collapses on its own. The circle can be dragged. A long press on the circle hides the overlay until transcriptico is opened again.
+- The Android overlay appears only while the on-screen keyboard is open. While it is idle it stays a small circular mic button, so it does not cover the screen. Tapping the circle opens a compact transparent control with the live transcript, language chips, **Dictate** or **Done**, **Cancel**, **Copy**, and a close button. After dictation ends, the control collapses back to the circle. The close button collapses it immediately. If the expanded control is left idle, it collapses on its own. The circle can be dragged. A long press on the circle hides the overlay until transcriptico is opened again. Closing the keyboard hides the overlay.
 - iOS types into another app through the transcriptico keyboard. The keyboard asks the app to run recognition, then inserts the committed text.
 - **Start with Windows** is **Start with the phone** on Android and **Start at login** on iOS. On Android it starts the dictate overlay after the phone starts. On iOS the keyboard remains the dictate control after the phone starts.
 - Esc is the **Cancel** button. The tray menu is the Settings and History screens, plus **Download all language packs**.

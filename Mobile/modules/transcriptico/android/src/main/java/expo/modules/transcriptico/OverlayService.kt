@@ -49,8 +49,15 @@ class OverlayService : Service() {
   private var lastJson = "{}"
   private var lastDictating = false
   private var lastMode = "hidden"
+  private var viewsAttached = false
   private val collapseIdle = Runnable { if (!lastDictating) collapse() }
   private val collapseAfterFinish = Runnable { collapse() }
+  private val pollKeyboard = object : Runnable {
+    override fun run() {
+      syncKeyboard()
+      handler.postDelayed(this, 280)
+    }
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,7 +65,8 @@ class OverlayService : Service() {
     super.onCreate()
     instance = this
     startInForeground()
-    if (Settings.canDrawOverlays(this)) showOverlay()
+    if (Settings.canDrawOverlays(this)) prepareOverlay()
+    handler.post(pollKeyboard)
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -77,10 +85,23 @@ class OverlayService : Service() {
 
   override fun onDestroy() {
     handler.removeCallbacksAndMessages(null)
-    host?.let { windowManager?.removeView(it) }
+    detachViews()
     host = null
     if (instance === this) instance = null
     super.onDestroy()
+  }
+
+  fun syncKeyboard() {
+    if (Looper.myLooper() != Looper.getMainLooper()) {
+      handler.post { syncKeyboard() }
+      return
+    }
+    val open = try {
+      InsertService.instance?.keyboardOpen() == true
+    } catch (_: Exception) {
+      false
+    }
+    if (open) attachViews() else detachViews()
   }
 
   fun applyState(json: String) {
@@ -121,7 +142,7 @@ class OverlayService : Service() {
     lastMode = mode
   }
 
-  private fun showOverlay() {
+  private fun prepareOverlay() {
     windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
     host = FrameLayout(this)
     fab = buildFab()
@@ -138,16 +159,41 @@ class OverlayService : Service() {
       dp(56),
       dp(56),
       type,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.BOTTOM or Gravity.END
       x = dp(16)
       y = dp(96)
     }
-    windowManager?.addView(host, params)
     collapse()
     applyState(lastJson)
+    syncKeyboard()
+  }
+
+  private fun attachViews() {
+    if (viewsAttached) return
+    val view = host ?: return
+    val layout = params ?: return
+    try {
+      windowManager?.addView(view, layout)
+      viewsAttached = true
+      if (lastDictating) expand() else collapse()
+    } catch (_: Exception) {
+      viewsAttached = false
+    }
+  }
+
+  private fun detachViews() {
+    if (!viewsAttached) return
+    val view = host ?: return
+    try {
+      windowManager?.removeView(view)
+    } catch (_: Exception) {
+    }
+    viewsAttached = false
   }
 
   private fun buildFab(): FrameLayout {
@@ -281,7 +327,7 @@ class OverlayService : Service() {
       layout.width = dp(56)
       layout.height = dp(56)
     }
-    windowManager?.updateViewLayout(view, layout)
+    if (viewsAttached) windowManager?.updateViewLayout(view, layout)
   }
 
   private fun renderLanguages(state: JSONObject, dictating: Boolean) {
@@ -423,7 +469,7 @@ class OverlayService : Service() {
           if (dragged) {
             layout.x = (startX - dx).coerceAtLeast(0)
             layout.y = (startY - dy).coerceAtLeast(0)
-            host?.let { windowManager?.updateViewLayout(it, layout) }
+            if (viewsAttached) host?.let { windowManager?.updateViewLayout(it, layout) }
           }
           true
         }

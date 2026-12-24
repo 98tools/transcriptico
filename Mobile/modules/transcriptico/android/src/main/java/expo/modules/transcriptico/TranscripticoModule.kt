@@ -75,16 +75,38 @@ class TranscripticoModule : Module() {
       mic = null
     }
     AsyncFunction("insertText") { text: String ->
-      InsertService.instance?.insertText(text) ?: false
+      try {
+        InsertService.instance?.insertText(text) ?: false
+      } catch (_: Exception) {
+        false
+      }
     }
     AsyncFunction("deleteInserted") { text: String ->
-      InsertService.instance?.deleteInserted(text) ?: false
+      try {
+        InsertService.instance?.deleteInserted(text) ?: false
+      } catch (_: Exception) {
+        false
+      }
     }
     AsyncFunction("hasTarget") {
-      InsertService.instance?.hasTarget() ?: false
+      try {
+        InsertService.instance?.hasTarget() ?: false
+      } catch (_: Exception) {
+        false
+      }
     }
-    AsyncFunction("restoreTarget") { InsertService.instance?.restoreTarget() }
-    AsyncFunction("rememberTarget") { InsertService.instance?.rememberTarget() }
+    AsyncFunction("restoreTarget") {
+      try {
+        InsertService.instance?.restoreTarget()
+      } catch (_: Exception) {
+      }
+    }
+    AsyncFunction("rememberTarget") {
+      try {
+        InsertService.instance?.rememberTarget()
+      } catch (_: Exception) {
+      }
+    }
     AsyncFunction("requestMicrophone") {
       val context = appContext.reactContext ?: return@AsyncFunction false
       ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED

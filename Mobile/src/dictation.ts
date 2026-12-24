@@ -1,4 +1,4 @@
-import { PermissionsAndroid, Platform } from "react-native";
+import { AppState, PermissionsAndroid, Platform } from "react-native";
 import Transcriptico from "../modules/transcriptico";
 import type { EngineEvent } from "../modules/transcriptico";
 import { Config, preferredLabel } from "./config";
@@ -130,8 +130,8 @@ export class DictationController {
       await this.prepare();
       return;
     }
-    this.systemTarget = fromSystem;
-    this.lastTarget = fromSystem ? "system" : "field";
+    this.systemTarget = fromSystem || (Platform.OS === "android" && AppState.currentState !== "active");
+    this.lastTarget = this.systemTarget ? "system" : "field";
     this.followFocus = this.config.follow_focus;
     this.refocusTarget = this.config.refocus_target && !this.followFocus;
     this.pendingInsert = "";
@@ -215,7 +215,7 @@ export class DictationController {
   }
 
   async insertHistory(text: string): Promise<boolean> {
-    if (this.lastTarget === "system" || this.systemTarget || this.view.dictating) {
+    if (this.lastTarget === "system" || this.usesSystemTarget() || this.view.dictating) {
       await Transcriptico.restoreTarget();
       const wrote = await Transcriptico.insertText(text);
       if (!wrote) {
@@ -293,15 +293,15 @@ export class DictationController {
     }
     this.pendingInsert = "";
     if (this.sessionText) {
-      await Transcriptico.insertText(this.sessionText);
-      this.pendingInsert = this.sessionText;
+      const wrote = await this.write(this.sessionText);
+      if (wrote) this.pendingInsert = this.sessionText;
     }
   }
 
   private async commit(piece: string) {
     if (this.refocusTarget) await Transcriptico.restoreTarget();
-    await this.write(piece);
-    this.pendingInsert += piece;
+    const wrote = await this.write(piece);
+    if (wrote) this.pendingInsert += piece;
     this.sessionText += piece;
   }
 
@@ -310,33 +310,47 @@ export class DictationController {
     if (this.pendingInsert) {
       await this.erase(this.pendingInsert);
     }
-    if (text) await this.write(text);
-    this.pendingInsert = text;
+    const wrote = text ? await this.write(text) : true;
+    this.pendingInsert = wrote ? text : "";
     this.sessionText = text;
   }
 
   private async onFinished(text: string) {
     await Transcriptico.stopMic();
-    if (!this.pendingInsert.trim() && text.trim()) {
+    const leftover = text.trim();
+    if (leftover && this.pendingInsert.trim() !== leftover) {
       if (this.refocusTarget) await Transcriptico.restoreTarget();
-      await this.write(text.trim());
-      this.sessionText = text.trim();
+      if (this.pendingInsert) await this.erase(this.pendingInsert);
+      const wrote = await this.write(leftover);
+      if (wrote) this.pendingInsert = leftover;
+      this.sessionText = leftover;
     }
     await this.rememberHistory(text.trim());
     this.patch({ dictating: false, mode: "hidden" });
   }
 
-  private async write(text: string) {
-    if (this.systemTarget) {
-      await Transcriptico.insertText(text);
-      return;
+  private usesSystemTarget() {
+    return this.systemTarget || (Platform.OS === "android" && AppState.currentState !== "active");
+  }
+
+  private async write(text: string): Promise<boolean> {
+    if (this.usesSystemTarget()) {
+      this.systemTarget = true;
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const wrote = await Transcriptico.insertText(text);
+        if (wrote) return true;
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+      this.patch({ status: "Click a text box first." });
+      return false;
     }
     this.fieldText += text;
     this.emit();
+    return true;
   }
 
   private async erase(text: string) {
-    if (this.systemTarget) {
+    if (this.usesSystemTarget()) {
       await Transcriptico.deleteInserted(text);
       return;
     }
