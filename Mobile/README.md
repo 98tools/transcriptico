@@ -5,12 +5,12 @@ Expo React Native speech-to-text for Android and iOS. The recognition logic matc
 ## Use
 
 1. Open transcriptico. The first launch downloads the shared models and the English pack. On Android the Dictate, History, and Settings screens sit in the bottom bar.
-2. Tap **Dictate**, or use the floating mic circle on Android and the transcriptico keyboard on iOS while you are in another app. The Android circle appears only while the keyboard is open, then opens a compact transparent control. Close it, or wait for it to collapse after dictation.
+2. Tap **Dictate**, or use the floating app logo on Android and the transcriptico keyboard on iOS while you are in another app. The Android logo appears only while the keyboard is open. Tap it to start or finish dictation. Press and hold it to open the compact transparent control.
 3. Speak. Finished sentences are written into the text box. The in-app text box receives them when dictation starts inside transcriptico.
 4. Correct the language from the language chips while dictation is running. **Any** detects any language for the current dictation.
 5. Tap **Done**, wait for silence, or tap **Cancel**.
 
-On Android, allow the microphone, display over other apps, and the transcriptico accessibility service so dictation can start from another app and type into the focused field. Leave the app and open the keyboard to show the mic circle over other apps. Tap the circle to dictate, drag it to move it, and long-press it to hide it until you open transcriptico again. Closing the keyboard hides the circle.
+On Android, allow the microphone, display over other apps, and the transcriptico accessibility service so dictation can start from another app and type into the focused field. Leave the app and open the keyboard to show the app logo over other apps. Tap the logo to start or finish dictation, drag it to move it, and press and hold it to open the detailed control. **Hide** on that control hides the overlay until you open transcriptico again. Closing the keyboard hides the logo.
 
 On iOS, add the transcriptico keyboard and allow Full Access. Recognition runs in the app. The keyboard inserts the committed text. If transcriptico is not running, Dictate on the keyboard opens the app.
 
