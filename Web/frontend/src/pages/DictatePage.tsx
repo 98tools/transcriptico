@@ -6,6 +6,7 @@ import { AUDIO_ACCEPT } from '../lib/audio'
 import { saveConfig } from '../lib/app-config'
 import { LANGUAGES, isRtlText } from '../lib/languages'
 import { pushHistory } from '../lib/history'
+import { ModelsPanel } from '../components/ModelsPanel'
 import { ProgressBar } from '../components/ProgressBar'
 
 export function DictatePage() {
@@ -198,6 +199,8 @@ export function DictatePage() {
           event.target.value = ''
         }}
       />
+
+      <ModelsPanel />
     </div>
   )
 }

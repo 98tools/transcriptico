@@ -75,6 +75,11 @@ export async function listModelNames(): Promise<string[]> {
   })
 }
 
+export async function modelByteLength(name: string): Promise<number | null> {
+  const bytes = await readModel(name)
+  return bytes ? bytes.byteLength : null
+}
+
 export async function readJson<T>(key: string, fallback: T): Promise<T> {
   const value = await idbGet<T>(KV_STORE, key)
   return value === undefined ? fallback : value
