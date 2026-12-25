@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Trash2 } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
 import {
   deleteAllStoredModels,
@@ -108,9 +109,11 @@ export function ModelsPanel() {
         type="button"
         disabled={locked}
         onClick={() => void removeOne(name)}
-        className="rounded-md border border-[#e4e3df] px-2 py-0.5 text-[12px] text-[#6b6b66] disabled:opacity-50 dark:border-[#2e2e2b] dark:text-[#a3a39d]"
+        aria-label={`Delete ${modelLabel(name)}`}
+        title="Delete"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#c23b2b] hover:bg-[#c23b2b]/10 disabled:opacity-50 dark:text-[#f07167] dark:hover:bg-[#f07167]/10"
       >
-        Delete
+        <Trash2 className="h-4 w-4" aria-hidden="true" />
       </button>
     )
   }
