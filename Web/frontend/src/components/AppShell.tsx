@@ -1,6 +1,7 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { APP_NAME } from '../lib/branding'
 import { appPath, isFederated } from '../federation/basename'
+import { Distributions } from './Distributions'
 import { HistoryPage } from '../pages/HistoryPage'
 import { SettingsPage } from '../pages/SettingsPage'
 
@@ -34,6 +35,7 @@ export function AppShell() {
           </Link>
         </p>
         <Outlet />
+        <Distributions />
       </main>
 
       {(historyOpen || settingsOpen) && (
