@@ -61,6 +61,15 @@ export async function writeModel(name: string, bytes: ArrayBuffer): Promise<void
   await idbSet(MODEL_STORE, name, bytes)
 }
 
+export async function deleteModel(name: string): Promise<void> {
+  await idbDelete(MODEL_STORE, name)
+}
+
+export async function deleteAllModels(): Promise<void> {
+  const names = await listModelNames()
+  for (const name of names) await idbDelete(MODEL_STORE, name)
+}
+
 export async function hasModel(name: string): Promise<boolean> {
   return idbHas(MODEL_STORE, name)
 }
@@ -73,6 +82,11 @@ export async function listModelNames(): Promise<string[]> {
     req.onsuccess = () => resolve((req.result as IDBValidKey[]).map(String).sort())
     req.onerror = () => reject(req.error ?? new Error('Storage list failed'))
   })
+}
+
+export async function modelByteLength(name: string): Promise<number | null> {
+  const bytes = await readModel(name)
+  return bytes ? bytes.byteLength : null
 }
 
 export async function readJson<T>(key: string, fallback: T): Promise<T> {

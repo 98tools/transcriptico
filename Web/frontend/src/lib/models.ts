@@ -1,11 +1,104 @@
 import { API_BASE, HF_BASE } from './config-api'
 import { LANGUAGES, SHARED_FILES, packsForLangs, unpackedName } from './languages'
-import { hasModel, listModelNames, readModel, writeModel } from './storage'
+import {
+  deleteAllModels as clearStoredModels,
+  deleteModel as removeStoredModel,
+  hasModel,
+  listModelNames,
+  modelByteLength,
+  readModel,
+  writeModel,
+} from './storage'
 
 export type DownloadProgress = {
   label: string
   got: number
   total: number | null
+}
+
+export type ModelDownloadState = {
+  file: string | null
+  got: number
+  total: number | null
+  active: boolean
+}
+
+export type StoredModel = {
+  name: string
+  bytes: number
+}
+
+type DownloadListener = (state: ModelDownloadState) => void
+type ModelsListener = () => void
+
+const downloadListeners = new Set<DownloadListener>()
+const modelsListeners = new Set<ModelsListener>()
+let downloadState: ModelDownloadState = { file: null, got: 0, total: null, active: false }
+
+function setDownloadState(next: ModelDownloadState) {
+  downloadState = next
+  for (const listener of downloadListeners) listener(downloadState)
+}
+
+function notifyModelsChanged() {
+  for (const listener of modelsListeners) listener()
+}
+
+export function getModelDownload(): ModelDownloadState {
+  return downloadState
+}
+
+export function subscribeModelDownload(listener: DownloadListener): () => void {
+  downloadListeners.add(listener)
+  listener(downloadState)
+  return () => {
+    downloadListeners.delete(listener)
+  }
+}
+
+export function subscribeModelsChanged(listener: ModelsListener): () => void {
+  modelsListeners.add(listener)
+  return () => {
+    modelsListeners.delete(listener)
+  }
+}
+
+export function modelLabel(name: string): string {
+  if (name === 'tinylid.bin') return 'Language detection'
+  if (name === 'silero_vad.onnx') return 'Speech detection'
+  if (name === 'tinypar.tpar') return 'Paragraphs'
+  if (name.endsWith('.tzf')) {
+    const pack = name.slice(0, -4)
+    const langs = LANGUAGES.filter((lang) => lang.pack === pack).map((lang) => lang.name)
+    if (langs.length === 0) return `${pack} pack`
+    if (langs.length <= 3) return `${langs.join(', ')} pack`
+    return `${langs.slice(0, 3).join(', ')} +${langs.length - 3} pack`
+  }
+  return name
+}
+
+export function neededModelFiles(preferred: string[]): string[] {
+  return [...SHARED_FILES.map(unpackedName), ...neededPacks(preferred).map((pack) => `${pack}.tzf`)]
+}
+
+export async function deleteStoredModel(name: string): Promise<void> {
+  await removeStoredModel(name)
+  notifyModelsChanged()
+}
+
+export async function deleteAllStoredModels(): Promise<void> {
+  await clearStoredModels()
+  notifyModelsChanged()
+}
+
+export async function listStoredModels(): Promise<StoredModel[]> {
+  const names = await listModelNames()
+  const stored: StoredModel[] = []
+  for (const name of names) {
+    const bytes = await modelByteLength(name)
+    if (bytes != null) stored.push({ name, bytes })
+  }
+  return stored
 }
 
 export async function packReady(pack: string): Promise<boolean> {
@@ -121,9 +214,18 @@ export async function downloadAndUnpack(
 ): Promise<void> {
   const dest = unpackedName(gzName)
   if (await hasModel(dest)) return
-  const packed = await downloadBytes(gzName, onProgress)
-  const unpacked = await gunzip(packed)
-  await writeModel(dest, unpacked)
+  setDownloadState({ file: gzName, got: 0, total: null, active: true })
+  try {
+    const packed = await downloadBytes(gzName, (progress) => {
+      setDownloadState({ file: gzName, got: progress.got, total: progress.total, active: true })
+      onProgress(progress)
+    })
+    const unpacked = await gunzip(packed)
+    await writeModel(dest, unpacked)
+    notifyModelsChanged()
+  } finally {
+    setDownloadState({ file: null, got: 0, total: null, active: false })
+  }
 }
 
 export async function loadModelBytes(name: string): Promise<ArrayBuffer> {

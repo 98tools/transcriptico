@@ -3,7 +3,7 @@ export function ProgressBar({ value }: { value: number | null }) {
   return (
     <div className="h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800">
       <div
-        className={`h-full rounded-full bg-teal-500 ${value == null ? 'animate-pulse' : ''}`}
+        className={`h-full rounded-full bg-[#2f6fde] ${value == null ? 'animate-pulse' : ''}`}
         style={{ width: `${width}%` }}
       />
     </div>

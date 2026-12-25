@@ -39,6 +39,17 @@ export class TinyRuntime {
   threads = 1
   onAsrMessage: ((msg: Record<string, unknown>) => void) | null = null
 
+  reset(): void {
+    this.asr?.terminate()
+    this.lid?.terminate()
+    this.asr = null
+    this.lid = null
+    this.asrReady = null
+    this.loaded.clear()
+    this.lidLangs = []
+    this.lidWait.clear()
+  }
+
   async boot(onStatus?: (status: string) => void): Promise<void> {
     if (this.asrReady) return this.asrReady
     this.asrReady = this.start(onStatus).catch((err) => {
