@@ -61,6 +61,15 @@ export async function writeModel(name: string, bytes: ArrayBuffer): Promise<void
   await idbSet(MODEL_STORE, name, bytes)
 }
 
+export async function deleteModel(name: string): Promise<void> {
+  await idbDelete(MODEL_STORE, name)
+}
+
+export async function deleteAllModels(): Promise<void> {
+  const names = await listModelNames()
+  for (const name of names) await idbDelete(MODEL_STORE, name)
+}
+
 export async function hasModel(name: string): Promise<boolean> {
   return idbHas(MODEL_STORE, name)
 }

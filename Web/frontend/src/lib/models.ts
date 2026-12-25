@@ -1,6 +1,14 @@
 import { API_BASE, HF_BASE } from './config-api'
 import { LANGUAGES, SHARED_FILES, packsForLangs, unpackedName } from './languages'
-import { hasModel, listModelNames, modelByteLength, readModel, writeModel } from './storage'
+import {
+  deleteAllModels as clearStoredModels,
+  deleteModel as removeStoredModel,
+  hasModel,
+  listModelNames,
+  modelByteLength,
+  readModel,
+  writeModel,
+} from './storage'
 
 export type DownloadProgress = {
   label: string
@@ -71,6 +79,16 @@ export function modelLabel(name: string): string {
 
 export function neededModelFiles(preferred: string[]): string[] {
   return [...SHARED_FILES.map(unpackedName), ...neededPacks(preferred).map((pack) => `${pack}.tzf`)]
+}
+
+export async function deleteStoredModel(name: string): Promise<void> {
+  await removeStoredModel(name)
+  notifyModelsChanged()
+}
+
+export async function deleteAllStoredModels(): Promise<void> {
+  await clearStoredModels()
+  notifyModelsChanged()
 }
 
 export async function listStoredModels(): Promise<StoredModel[]> {

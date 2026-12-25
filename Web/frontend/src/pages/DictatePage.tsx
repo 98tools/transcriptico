@@ -167,7 +167,7 @@ export function DictatePage() {
         {status}
         {view?.progressLabel ? ` ${view.progressLabel}` : ''}
       </p>
-      {(view?.mode === 'setup' || fileProgress != null) && (
+      {((view?.mode === 'setup' && (view.progress != null || /download|prepar|loading/i.test(view.status))) || fileProgress != null) && (
         <div className="mb-2">
           <ProgressBar value={fileProgress ?? view?.progress ?? null} />
         </div>

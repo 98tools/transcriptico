@@ -3,7 +3,7 @@ import { preferredLabel } from '../lib/app-config'
 import { concatPcm, openMic, rms, type MicHandle } from '../lib/audio'
 import { pushHistory } from '../lib/history'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
-import { downloadedLanguages, downloadAndUnpack, packReady } from '../lib/models'
+import { downloadedLanguages, downloadAndUnpack, needsSetup, packReady } from '../lib/models'
 import { runtime } from './runtime'
 import { appendText, joinWords, type SessionEvent } from './text'
 
@@ -170,6 +170,22 @@ export class DictationController {
         ready: false,
       })
     }
+  }
+
+  async afterModelsChanged(): Promise<void> {
+    if (this.view.dictating) await this.cancel()
+    runtime.reset()
+    if (await needsSetup(this.config.preferred_languages)) {
+      this.setView({
+        mode: 'setup',
+        ready: false,
+        status: 'Some models are missing. Download them to continue.',
+        progress: null,
+        progressLabel: '',
+      })
+      return
+    }
+    await this.boot()
   }
 
   async start(): Promise<void> {
