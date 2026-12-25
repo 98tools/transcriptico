@@ -5,12 +5,7 @@ function trimTrailingSlash(value: string): string {
 function resolveApiBase(): string {
   const fromEnv = import.meta.env.VITE_BACKEND_URL
   if (fromEnv) return trimTrailingSlash(fromEnv)
-
-  if (typeof window !== 'undefined') {
-    return `${window.location.origin}/ms/transcriptico`
-  }
-
-  return ''
+  return '/ms/transcriptico'
 }
 
 export const API_BASE = resolveApiBase()

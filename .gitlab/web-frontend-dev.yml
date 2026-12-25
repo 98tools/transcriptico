@@ -19,7 +19,7 @@ deploy_transcriptico_frontend_dev:
     - npm install -g wrangler
     - |
       echo "VITE_AUTH_URL=$BE_MAIN_DEV" >> .env
-      echo "VITE_BACKEND_URL=$TRANSCRIPTICO_MS_DEV" >> .env
+      echo "VITE_BACKEND_URL=/ms/transcriptico" >> .env
 
       npm run build
     - npm install -g javascript-obfuscator
