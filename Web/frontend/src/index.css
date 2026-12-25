@@ -1,0 +1,33 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&display=swap');
+@import 'tailwindcss/theme';
+@import 'tailwindcss/utilities' important;
+
+@plugin 'tailwindcss-scoped-preflight' {
+  isolation-strategy: inside;
+  selector: .transcriptico-app;
+  root-styles: move to container;
+}
+
+@theme {
+  --font-sans: 'DM Sans', system-ui, sans-serif;
+}
+
+.transcriptico-app,
+[data-transcriptico-mf-root] {
+  display: block;
+  isolation: isolate;
+  min-height: 100%;
+  font-family: var(--font-sans);
+  color-scheme: light dark;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  min-height: 100dvh;
+}

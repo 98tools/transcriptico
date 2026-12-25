@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "transcriptico-ms",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-06",
+  "account_id": "46de35678b598e77da2a1810e77ba0a4",
+  "vars": {
+    "ALLOWED_ORIGINS": "http://localhost:9851,http://localhost:5173,https://98tools.com,https://dev2.99.web.tr,https://dev2-transcriptico.99.web.tr",
+    "HF_MODELS": "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+  },
+  "dev": {
+    "port": 9852
+  }
+}

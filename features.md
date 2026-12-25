@@ -7,7 +7,7 @@ Windows is the finished reference implementation. Linux follows the same product
 Status words used below:
 
 - **Present**: implemented in the Windows app and required on every platform.
-- **Future**: not built yet. The separate Mac and Web apps are future work and must implement every Present feature. Android and iOS are built from the Expo app and must implement every Present feature.
+- **Future**: not built yet. The separate Mac app is future work and must implement every Present feature. Android and iOS are built from the Expo app. The Web app is in `Web/`. Those builds must implement every Present feature.
 
 ## Product
 
@@ -41,7 +41,7 @@ Language packs are `.tzf.gz` archives. A pack is ready when the unpacked `.tzf` 
 
 `https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models`
 
-On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. On Linux they are stored in `~/.local/share/transcriptico/models`. On Android and iOS they are stored in the app document directory under `transcriptico/models`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
+On Windows they are stored in `%LOCALAPPDATA%\transcriptico\models`. On Linux they are stored in `~/.local/share/transcriptico/models`. On Android and iOS they are stored in the app document directory under `transcriptico/models`. On the Web they are stored in the browser IndexedDB database `transcriptico`. Other platforms must use that platform's normal per-user app data location, and must keep the same file names and ready checks.
 
 ## Languages
 
@@ -258,7 +258,7 @@ Other settings:
 
 Saving requires at least one language. After a successful save, any newly selected language whose pack is missing is downloaded automatically. The status line reports the save, the active languages, and the silence wait, or reports that the missing packs are downloading. Download progress is also shown in Settings.
 
-Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`. On Linux the file is `~/.local/share/transcriptico/config.json`. On Android and iOS the file is `transcriptico/config.json` in the app document directory.
+Settings are stored as JSON. On Windows the file is `%LOCALAPPDATA%\transcriptico\config.json`. On Linux the file is `~/.local/share/transcriptico/config.json`. On Android and iOS the file is `transcriptico/config.json` in the app document directory. On the Web the same JSON is stored as `config.json` in the browser IndexedDB database `transcriptico`.
 
 Default settings:
 
@@ -293,7 +293,7 @@ Present, and optional.
 - When it is on, the transcript is kept after Done, a silence stop, Esc, Cancel, a move to the next text box in follow mode, or an error.
 - Empty text is not saved. If the newest saved text is identical to the new text, it is not saved again.
 - History keeps the newest 500 dictations. Each entry stores the local time as `YYYY-MM-DD HH:MM` and the full text.
-- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`. On Linux the file is `~/.local/share/transcriptico/history.json`. On Android and iOS the file is `transcriptico/history.json` in the app document directory.
+- On Windows the file is `%LOCALAPPDATA%\transcriptico\history.json`. On Linux the file is `~/.local/share/transcriptico/history.json`. On Android and iOS the file is `transcriptico/history.json` in the app document directory. On the Web the same JSON is stored as `history.json` in the browser IndexedDB database `transcriptico`.
 - History opens from the tray, from Settings, or from the History button on the hovered popup.
 - The History window lists saved dictations, newest first, and shows the full text of the selected entry.
 - **Copy** copies the selected entry.
@@ -357,15 +357,27 @@ Present on Android and iOS.
 - Supported file types are the audio formats the phone can decode, including WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, AMR, 3GP, WebM, AIFF, CAF, and WMA when the system decoder supports them. Several files shared together are transcribed in order.
 - Other apps can share or open those audio files with transcriptico. The app appears in the system share list for those types. A shared file opens the Files screen and starts transcription.
 
+## Web build
+
+Present.
+
+- The web app keeps the same recognition, languages, language correction, settings, downloads, and optional history. The layout has Dictate, Files, History, and Settings.
+- Recognition runs in the browser with TinyASR WebAssembly. Models download into the browser. Audio is not sent to a server.
+- The reachable dictate control is the **Dictate** button. The same button finishes an active dictation. **Esc** cancels dictation. **Done**, **Cancel**, and **Copy** stay available while dictation is running.
+- Dictation writes into the in-app text box. The browser cannot type into another app, so follow-the-text-box and return-to-the-original-text-box stay unused.
+- **Start with Windows** is unused on the Web.
+- The Files screen lets the user choose one or more audio files, shows progress, and shows the transcript with **Copy**. Several files are transcribed in order. Recognition stays in the browser.
+- Supported file types are the audio formats the browser can decode, including WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, AMR, 3GP, WebM, AIFF, CAF, and WMA when the browser decoder supports them.
+- The Hono microservice serves health, the language catalog, and a model-file proxy. It does not run recognition.
+
 ## Future platform builds
 
 Future.
 
-Separate applications will be developed for:
+A separate application will be developed for:
 
 - Mac
-- Web
 
-Each of those apps must implement every Present feature in this file. The user-facing behavior, defaults, language list, typing modes, language correction, settings, downloads, and optional history must match. Platform-specific controls may differ only where the operating system requires it, and the result for the user must stay the same.
+That app must implement every Present feature in this file. The user-facing behavior, defaults, language list, typing modes, language correction, settings, downloads, and optional history must match. Platform-specific controls may differ only where the operating system requires it, and the result for the user must stay the same.
 
 A platform build is not complete until it matches this file.

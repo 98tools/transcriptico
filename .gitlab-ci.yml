@@ -1,0 +1,8 @@
+stages:
+  - deploy
+
+include:
+  - local: .gitlab/backend-dev.yml
+  - local: .gitlab/backend-main.yml
+  - local: .gitlab/frontend-dev.yml
+  - local: .gitlab/frontend-main.yml

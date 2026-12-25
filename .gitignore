@@ -8,3 +8,8 @@ Mobile/.expo/
 Mobile/android/
 Mobile/ios/
 Mobile/vendor/
+Web/frontend/node_modules/
+Web/frontend/dist/
+Web/backend/node_modules/
+Web/backend/.wrangler/
+Web/.logs/

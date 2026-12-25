@@ -1,0 +1,42 @@
+{
+  "name": "transcriptico-mf",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:https": "vite",
+    "build": "tsc -b && vite build",
+    "build:watch": "concurrently -n BUILD,PREVIEW \"chokidar 'src/**/*' --initial --polling --poll-interval 300 -c 'vite build'\" \"vite preview --port 9851 --strictPort\"",
+    "build:servor": "npm run build && servor dist index.html 9851 --silent",
+    "lint": "eslint .",
+    "preview": "vite preview --port 9851 --strictPort"
+  },
+  "dependencies": {
+    "@originjs/vite-plugin-federation": "^1.4.1",
+    "lucide-react": "^1.16.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.5.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.3.0",
+    "@types/node": "^24.13.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^6.0.4",
+    "chokidar-cli": "^3.0.0",
+    "concurrently": "^9.1.2",
+    "eslint": "^10.8.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.3",
+    "globals": "^17.7.0",
+    "servor": "^4.0.2",
+    "tailwindcss": "^4.3.0",
+    "tailwindcss-scoped-preflight": "^4.0.6",
+    "typescript": "~6.0.2",
+    "typescript-eslint": "^8.65.0",
+    "vite": "^8.2.0"
+  }
+}

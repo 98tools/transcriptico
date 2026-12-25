@@ -6,6 +6,7 @@ On-device speech-to-text, kept as one folder per platform.
 - [`Windows/`](Windows/) — Windows desktop app
 - [`Linux/`](Linux/) — Linux desktop app
 - [`Mobile/`](Mobile/) — Expo React Native app for Android and iOS
+- [`Web/`](Web/) — Vite React Tailwind microfrontend and Hono microservice
 - [`assets/transcriptico-logo.svg`](assets/transcriptico-logo.svg) — logo
 
-Mac and Web builds will sit beside these folders when they are added. Each of them must match `features.md`.
+The Mac build will sit beside these folders when it is added. Each platform must match `features.md`.

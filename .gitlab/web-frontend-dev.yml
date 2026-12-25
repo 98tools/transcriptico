@@ -1,0 +1,27 @@
+deploy_transcriptico_frontend_dev:
+  timeout: 10 minutes
+  stage: deploy
+  image: node:20
+  environment:
+    name: dev
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      changes:
+        - Web/frontend/**/*
+        - .gitlab/web-frontend-dev.yml
+  before_script:
+    - cd Web/frontend
+    - export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN_DEV"
+    - export CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID_DEV"
+  script:
+    - npm install
+    - npm install -g wrangler
+    - |
+      echo "VITE_AUTH_URL=$BE_MAIN_DEV" >> .env
+      echo "VITE_BACKEND_URL=$TRANSCRIPTICO_MS_DEV" >> .env
+
+      npm run build
+    - npm install -g javascript-obfuscator
+    - find dist -type f -name "*.js" -exec sh -c 'javascript-obfuscator "$0" --output "$0"' {} \;
+    - wrangler deploy --name $THIS_APP_NAME_FE

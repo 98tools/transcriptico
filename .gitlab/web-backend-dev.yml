@@ -1,0 +1,25 @@
+deploy_transcriptico_backend_dev:
+  timeout: 10 minutes
+  stage: deploy
+  image: node:22
+  environment:
+    name: dev
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+      changes:
+        - 'Web/backend/**/*'
+        - '.gitlab/web-backend-dev.yml'
+  before_script:
+    - cd Web/backend
+    - apt-get update && apt-get install -y jq
+    - export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN_DEV"
+    - export CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID_DEV"
+  script:
+    - npm install
+    - npm install -g wrangler
+    - |
+      jq '.account_id = $ENV.CLOUDFLARE_ACCOUNT_ID
+      | .vars.ALLOWED_ORIGINS = $ENV.ALLOWED_ORIGINS_DEV' \
+      wrangler.jsonc > wrangler.local.jsonc
+    - wrangler deploy --config wrangler.local.jsonc --name $THIS_APP_NAME_BE
