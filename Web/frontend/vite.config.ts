@@ -49,6 +49,7 @@ export default defineConfig(() => {
     },
     server: {
       port: 9851,
+      cors: true,
       allowedHosts: ['dev2.99.web.tr', 'dev2-transcriptico.99.web.tr'],
       watch: {
         usePolling: true,
@@ -71,6 +72,7 @@ export default defineConfig(() => {
       host: true,
       port: 9851,
       strictPort: true,
+      cors: true,
       allowedHosts: ['dev2.99.web.tr', 'dev2-transcriptico.99.web.tr'],
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',

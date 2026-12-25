@@ -1,6 +1,6 @@
 import { API_BASE, HF_BASE } from './config-api'
-import { LANGUAGES, PACKS, SHARED_FILES, packsForLangs, unpackedName } from './languages'
-import { hasModel, readModel, writeModel } from './storage'
+import { LANGUAGES, SHARED_FILES, packsForLangs, unpackedName } from './languages'
+import { hasModel, listModelNames, readModel, writeModel } from './storage'
 
 export type DownloadProgress = {
   label: string
@@ -28,6 +28,20 @@ export async function missingShared(): Promise<string[]> {
   return missing
 }
 
+export function neededPacks(preferred: string[]): string[] {
+  const langs = preferred.length ? preferred : ['en']
+  const packs = packsForLangs(langs)
+  return packs.length ? packs : ['en-ru-uk']
+}
+
+export async function missingNeeded(preferred: string[]): Promise<string[]> {
+  const missing = await missingShared()
+  for (const pack of neededPacks(preferred)) {
+    if (!(await packReady(pack))) missing.push(`${pack}.tzf.gz`)
+  }
+  return missing
+}
+
 export async function downloadedLanguages(): Promise<string[]> {
   const ready: string[] = []
   for (const lang of LANGUAGES) {
@@ -36,13 +50,13 @@ export async function downloadedLanguages(): Promise<string[]> {
   return ready
 }
 
+export async function storedPacks(): Promise<string[]> {
+  const names = await listModelNames()
+  return names.filter((name) => name.endsWith('.tzf')).map((name) => name.slice(0, -4))
+}
+
 export async function needsSetup(preferred: string[]): Promise<boolean> {
-  if (!(await sharedReady())) return true
-  const langs = preferred.length ? preferred : ['en']
-  for (const pack of packsForLangs(langs)) {
-    if (!(await packReady(pack))) return true
-  }
-  return false
+  return (await missingNeeded(preferred)).length > 0
 }
 
 async function gunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
@@ -127,10 +141,7 @@ export async function ensureModels(
     onStatus(`Downloading ${file}…`)
     await downloadAndUnpack(file, onProgress)
   }
-  const langs = preferred.length ? preferred : ['en']
-  let packs = packsForLangs(langs)
-  if (packs.length === 0) packs = ['en-ru-uk']
-  for (const pack of packs) {
+  for (const pack of neededPacks(preferred)) {
     if (!(await packReady(pack))) {
       onStatus(`Downloading ${pack}.tzf.gz…`)
       await downloadAndUnpack(`${pack}.tzf.gz`, onProgress)
@@ -156,23 +167,4 @@ export async function downloadPacks(
       await downloadAndUnpack(`${pack}.tzf.gz`, onProgress)
     }
   }
-}
-
-export async function downloadAll(
-  onProgress: (progress: DownloadProgress) => void,
-  onStatus: (status: string) => void,
-): Promise<void> {
-  for (const file of SHARED_FILES) {
-    if (!(await hasModel(unpackedName(file)))) {
-      onStatus(`Downloading ${file}…`)
-      await downloadAndUnpack(file, onProgress)
-    }
-  }
-  for (const pack of PACKS) {
-    if (!(await packReady(pack))) {
-      onStatus(`Downloading ${pack}.tzf.gz…`)
-      await downloadAndUnpack(`${pack}.tzf.gz`, onProgress)
-    }
-  }
-  onStatus('All language packs downloaded')
 }

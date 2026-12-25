@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useAppState } from '../app/useAppState'
 import { preferredLabel, saveConfig } from '../lib/app-config'
 import { LANGUAGES, packsForLangs } from '../lib/languages'
-import { downloadAll, downloadPacks, packReady } from '../lib/models'
+import { downloadPacks, packReady, storedPacks } from '../lib/models'
 
 export function SettingsPage() {
   const { config, setConfig, controller } = useAppState()
@@ -14,8 +14,10 @@ export function SettingsPage() {
   const [autoStop, setAutoStop] = useState(config.auto_stop)
   const [silence, setSilence] = useState(config.silence_seconds)
   const [saveHistoryFlag, setSaveHistoryFlag] = useState(config.save_history)
-  const [status, setStatus] = useState('Save to keep these languages, silence timeout, and history.')
+  const [status, setStatus] = useState('Only packs for the languages you save are downloaded.')
   const [readyMap, setReadyMap] = useState<Record<string, boolean>>({})
+  const [stored, setStored] = useState<string[]>([])
+  const [query, setQuery] = useState('')
   const [seenConfig, setSeenConfig] = useState(config)
 
   if (seenConfig !== config) {
@@ -33,16 +35,21 @@ export function SettingsPage() {
       const next: Record<string, boolean> = {}
       for (const lang of LANGUAGES) next[lang.pack] = await packReady(lang.pack)
       setReadyMap(next)
+      setStored(await storedPacks())
     })()
   }, [status])
 
-  const order = useMemo(() => {
+  const selectedCodes = LANGUAGES.filter((lang) => checked[lang.code]).map((lang) => lang.code)
+  const selectedPacks = packsForLangs(selectedCodes)
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
     const selected = LANGUAGES.filter((lang) => config.preferred_languages.includes(lang.code))
     const rest = LANGUAGES.filter((lang) => !config.preferred_languages.includes(lang.code))
-    return { selected, rest }
-  }, [config.preferred_languages])
-
-  const selectedCodes = LANGUAGES.filter((lang) => checked[lang.code]).map((lang) => lang.code)
+    const match = (lang: (typeof LANGUAGES)[number]) =>
+      !q || lang.name.toLowerCase().includes(q) || lang.code.includes(q) || lang.pack.includes(q)
+    return { selected: selected.filter(match), rest: rest.filter(match) }
+  }, [config.preferred_languages, query])
 
   async function save() {
     if (selectedCodes.length === 0) {
@@ -63,8 +70,9 @@ export function SettingsPage() {
     }
     if (missing.length === 0) {
       setStatus(`Saved. Detecting among ${preferredLabel(next)}. Silence wait: ${Math.round(next.silence_seconds)}s.`)
+      await controller?.boot()
     } else {
-      setStatus(`Saved. Downloading ${missing.length} new language pack${missing.length === 1 ? '' : 's'}…`)
+      setStatus(`Saved. Downloading ${missing.join(', ')}…`)
       try {
         await downloadPacks(
           packsForLangs(next.preferred_languages),
@@ -81,33 +89,56 @@ export function SettingsPage() {
 
   function row(lang: (typeof LANGUAGES)[number]) {
     return (
-      <label key={lang.code} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800">
+      <label key={lang.code} className="flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800">
         <input
           type="checkbox"
           checked={!!checked[lang.code]}
           onChange={(event) => setChecked((prev) => ({ ...prev, [lang.code]: event.target.checked }))}
           className="h-4 w-4 accent-teal-600"
         />
-        <span className="flex-1">
-          {lang.name} <span className="text-zinc-400">{lang.code}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block">{lang.name}</span>
+          <span className="text-xs text-zinc-400">
+            {lang.code} · {lang.pack}
+          </span>
         </span>
-        <span className="text-xs text-zinc-500">{readyMap[lang.pack] ? 'Ready' : 'Download'}</span>
+        <span className={`text-xs ${readyMap[lang.pack] ? 'text-teal-700 dark:text-teal-300' : 'text-zinc-500'}`}>
+          {readyMap[lang.pack] ? 'Ready' : 'Not downloaded'}
+        </span>
       </label>
     )
   }
 
   return (
-    <div className="grid gap-4">
-      <section className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-        <p className="mb-2 font-medium">Languages</p>
-        <div className="max-h-80 overflow-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-          {order.selected.map(row)}
-          {order.selected.length > 0 && order.rest.length > 0 && <div className="border-t border-zinc-200 dark:border-zinc-800" />}
-          {order.rest.map(row)}
+    <div className="grid gap-5">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+        <p className="mt-1 text-sm text-zinc-500">
+          Choose the languages you speak. transcriptico downloads those packs, plus the shared detector models.
+        </p>
+      </div>
+
+      <section className="rounded-3xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="font-medium">Languages</p>
+          <p className="text-sm text-zinc-500">
+            {selectedCodes.length} selected · {selectedPacks.length} pack{selectedPacks.length === 1 ? '' : 's'}
+          </p>
+        </div>
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search languages"
+          className="mb-3 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm outline-none focus:border-teal-600 dark:border-zinc-700 dark:bg-zinc-950"
+        />
+        <div className="max-h-96 overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
+          {visible.selected.map(row)}
+          {visible.selected.length > 0 && visible.rest.length > 0 && <div className="border-t border-zinc-200 dark:border-zinc-800" />}
+          {visible.rest.map(row)}
         </div>
       </section>
 
-      <section className="grid gap-3 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <section className="grid gap-4 rounded-3xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <label className="flex items-center justify-between gap-3">
           <span>Stop automatically after silence</span>
           <input type="checkbox" checked={autoStop} onChange={(event) => setAutoStop(event.target.checked)} className="h-4 w-4 accent-teal-600" />
@@ -134,6 +165,13 @@ export function SettingsPage() {
         </label>
       </section>
 
+      <section className="rounded-3xl border border-zinc-200 bg-white p-5 text-sm text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900">
+        <p className="font-medium text-zinc-800 dark:text-zinc-100">On this device</p>
+        <p className="mt-1">
+          Stored packs: {stored.length ? stored.join(', ') : 'none yet'}. Unused language packs are not downloaded.
+        </p>
+      </section>
+
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -146,28 +184,13 @@ export function SettingsPage() {
             ).catch((err) => setStatus(err instanceof Error ? err.message : String(err)))
           }}
         >
-          Download checked
-        </button>
-        <button
-          type="button"
-          className="rounded-xl border border-zinc-300 px-4 py-2 text-sm dark:border-zinc-700"
-          onClick={() => {
-            void downloadAll(
-              (progress) => setStatus(`Downloading ${progress.label} ${(progress.got / 1e6).toFixed(1)} MB`),
-              setStatus,
-            ).catch((err) => setStatus(err instanceof Error ? err.message : String(err)))
-          }}
-        >
-          Download all language packs
+          Download selected packs
         </button>
         <button type="button" onClick={() => void save()} className="rounded-xl bg-teal-600 px-4 py-2 text-sm font-semibold text-white">
           Save
         </button>
       </div>
       <p className="text-sm text-zinc-500">{status}</p>
-      <p className="text-sm text-zinc-500">
-        Models stay in this browser. Recognition does not send audio to a server. TinyASR is GPL-3.0-or-later.
-      </p>
     </div>
   )
 }

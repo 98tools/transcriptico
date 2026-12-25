@@ -9,7 +9,7 @@ export default function App() {
 
   return (
     <div
-      className={`transcriptico-app min-h-full ${isFederated() ? 'h-full' : 'min-h-dvh'}`}
+      className={`transcriptico-app ${isFederated() ? 'h-full min-h-0' : 'min-h-dvh'}`}
       {...transcripticoMfRootProps()}
     >
       <AppStateProvider>

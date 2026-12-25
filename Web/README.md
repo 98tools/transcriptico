@@ -27,11 +27,15 @@ npm run dev
 
 Open http://localhost:9851
 
+On 98tools, start FE-main as well and open http://localhost:5173/transcriptico. FE-main proxies `/mf/transcriptico` to port 9851 and `/ms/transcriptico` to port 9852.
+
 Or start both from `Web/`:
 
 ```bash
 ./run-all.sh
 ```
+
+First launch downloads the shared models and only the packs for the selected languages. English is the default.
 
 ## Storage
 

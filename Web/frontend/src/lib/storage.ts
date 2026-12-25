@@ -65,6 +65,16 @@ export async function hasModel(name: string): Promise<boolean> {
   return idbHas(MODEL_STORE, name)
 }
 
+export async function listModelNames(): Promise<string[]> {
+  const db = await openDb()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(MODEL_STORE, 'readonly')
+    const req = tx.objectStore(MODEL_STORE).getAllKeys()
+    req.onsuccess = () => resolve((req.result as IDBValidKey[]).map(String).sort())
+    req.onerror = () => reject(req.error ?? new Error('Storage list failed'))
+  })
+}
+
 export async function readJson<T>(key: string, fallback: T): Promise<T> {
   const value = await idbGet<T>(KV_STORE, key)
   return value === undefined ? fallback : value

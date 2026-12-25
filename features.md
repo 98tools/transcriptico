@@ -361,14 +361,16 @@ Present on Android and iOS.
 
 Present.
 
-- The web app keeps the same recognition, languages, language correction, settings, downloads, and optional history. The layout has Dictate, Files, History, and Settings.
+- The web app keeps the same recognition, languages, language correction, settings, downloads, and optional history. The layout is a browser workspace with Dictate, Files, History, and Settings.
 - Recognition runs in the browser with TinyASR WebAssembly. Models download into the browser. Audio is not sent to a server.
+- First launch downloads the shared models and only the packs for the preferred languages. Saving Settings downloads only newly selected packs that are missing. The web app does not download every language pack.
 - The reachable dictate control is the **Dictate** button. The same button finishes an active dictation. **Esc** cancels dictation. **Done**, **Cancel**, and **Copy** stay available while dictation is running.
 - Dictation writes into the in-app text box. The browser cannot type into another app, so follow-the-text-box and return-to-the-original-text-box stay unused.
 - **Start with Windows** is unused on the Web.
 - The Files screen lets the user choose one or more audio files, shows progress, and shows the transcript with **Copy**. Several files are transcribed in order. Recognition stays in the browser.
 - Supported file types are the audio formats the browser can decode, including WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, AMR, 3GP, WebM, AIFF, CAF, and WMA when the browser decoder supports them.
-- The Hono microservice serves health, the language catalog, and a model-file proxy. It does not run recognition.
+- The Vite microfrontend is served at `/mf/transcriptico`. The Hono microservice is served at `/ms/transcriptico` and provides health, the language catalog, and a model-file proxy. It does not run recognition.
+- On 98tools the tool is mounted in FE-main at `/transcriptico`.
 
 ## Future platform builds
 

@@ -2,7 +2,7 @@ stages:
   - deploy
 
 include:
-  - local: .gitlab/backend-dev.yml
-  - local: .gitlab/backend-main.yml
-  - local: .gitlab/frontend-dev.yml
-  - local: .gitlab/frontend-main.yml
+  - local: .gitlab/web-backend-dev.yml
+  - local: .gitlab/web-backend-main.yml
+  - local: .gitlab/web-frontend-dev.yml
+  - local: .gitlab/web-frontend-main.yml

@@ -1,0 +1,6 @@
+/mf/transcriptico/*
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
+/mf/transcriptico/base/assets/*
+  Access-Control-Allow-Origin: *

@@ -104,7 +104,12 @@ export class DictationController {
   async boot(): Promise<void> {
     this.refreshLangs()
     try {
-      const { ensureModels } = await import('../lib/models')
+      const { ensureModels, neededPacks } = await import('../lib/models')
+      const packs = neededPacks(this.config.preferred_languages)
+      this.setView({
+        status: `Preparing shared models and ${packs.join(', ')}…`,
+        mode: 'setup',
+      })
       await ensureModels(
         this.config.preferred_languages,
         (progress) => {
@@ -287,10 +292,10 @@ export class DictationController {
   async detectAnyLanguage(): Promise<void> {
     if (!this.view.dictating) return
     this.detectAny = true
-    this.allowed = []
-    this.setView({ detectAny: true, status: 'Detecting any language…' })
+    this.allowed = await downloadedLanguages()
+    this.setView({ detectAny: true, status: 'Detecting among downloaded languages…' })
     const audio = concatPcm(this.chunks)
-    const guess = await runtime.detect(audio, [], true)
+    const guess = await runtime.detect(audio, this.allowed, true)
     await this.setLanguage(this.pickLang(guess?.lang))
   }
 
