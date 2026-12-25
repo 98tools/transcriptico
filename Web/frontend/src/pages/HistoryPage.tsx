@@ -37,19 +37,18 @@ export function HistoryPage() {
   }
 
   return (
-    <div className="grid gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="mb-3 flex items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">History</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+          <p className="text-sm text-zinc-500">
             {config.save_history
-              ? 'Saved dictations stay in this browser.'
-              : 'History is off. Turn on Save dictation history in Settings to keep transcripts.'}
+              ? 'Saved transcripts stay in this browser.'
+              : 'History is off. Turn on Save history in Settings to keep transcripts.'}
           </p>
         </div>
         <button
           type="button"
-          className="rounded-xl border border-zinc-300 px-3 py-2 text-sm text-red-600 dark:border-zinc-700"
+          className="rounded-lg px-2 py-1 text-sm text-red-600"
           onClick={() => {
             void clearHistory().then(refreshHistory)
             setSelected(0)
@@ -59,47 +58,46 @@ export function HistoryPage() {
         </button>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,20rem)_1fr]">
-        <section className="rounded-3xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="border-b border-zinc-200 p-3 dark:border-zinc-800">
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search history"
-              className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm outline-none focus:border-teal-600 dark:border-zinc-700 dark:bg-zinc-950"
-            />
-          </div>
-          <ul className="max-h-[32rem] overflow-auto">
-            {filtered.length === 0 && <li className="px-4 py-6 text-sm text-zinc-500">No saved dictations.</li>}
-            {filtered.map(({ item, index }) => (
-              <li key={`${item.when}-${index}`}>
-                <button
-                  type="button"
-                  onClick={() => setSelected(index)}
-                  className={`block w-full px-4 py-3 text-left text-sm ${
-                    current?.index === index ? 'bg-teal-50 dark:bg-teal-950' : 'hover:bg-zinc-50 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  <span className="block text-xs text-zinc-500">{item.when}</span>
-                  <span className="line-clamp-2">{item.text}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section className="rounded-3xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+      <input
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Search history"
+        className="mb-3 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm outline-none focus:border-[#40A8E4] dark:border-zinc-700 dark:bg-zinc-950"
+      />
+
+      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-[minmax(0,14rem)_1fr]">
+        <ul className="min-h-0 overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
+          {filtered.length === 0 && <li className="px-4 py-6 text-sm text-zinc-500">No saved transcripts.</li>}
+          {filtered.map(({ item, index }) => (
+            <li key={`${item.when}-${index}`}>
+              <button
+                type="button"
+                onClick={() => setSelected(index)}
+                className={`block w-full px-3 py-2.5 text-left text-sm ${
+                  current?.index === index ? 'bg-[#40A8E4]/10' : 'hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                }`}
+              >
+                <span className="block text-xs text-zinc-500">{item.when}</span>
+                <span className="line-clamp-2">{item.text}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="flex min-h-0 flex-col rounded-2xl border border-zinc-200 p-4 dark:border-zinc-800">
           <div
-            className={`min-h-48 whitespace-pre-wrap leading-7 ${entry && isRtlText(entry.text) ? 'text-right' : 'text-left'}`}
+            className={`min-h-0 flex-1 overflow-auto whitespace-pre-wrap leading-7 ${
+              entry && isRtlText(entry.text) ? 'text-right' : 'text-left'
+            }`}
             dir={entry && isRtlText(entry.text) ? 'rtl' : 'ltr'}
           >
-            {entry?.text || <span className="text-zinc-400">Select a saved dictation.</span>}
+            {entry?.text || <span className="text-zinc-400">Select a saved transcript.</span>}
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" onClick={() => void copyEntry()} className="rounded-xl border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700">
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => void copyEntry()} className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700">
               {copied ? 'Copied' : 'Copy'}
             </button>
-            <button type="button" onClick={insertEntry} className="rounded-xl border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700">
-              Insert into Dictate
+            <button type="button" onClick={insertEntry} className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm dark:border-zinc-700">
+              Insert
             </button>
             <button
               type="button"
@@ -108,12 +106,12 @@ export function HistoryPage() {
                 void removeHistory(current.index).then(refreshHistory)
                 setSelected(0)
               }}
-              className="rounded-xl border border-zinc-300 px-3 py-2 text-sm text-red-600 dark:border-zinc-700"
+              className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm text-red-600 dark:border-zinc-700"
             >
               Delete
             </button>
           </div>
-        </section>
+        </div>
       </div>
     </div>
   )

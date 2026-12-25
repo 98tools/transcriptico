@@ -15,6 +15,8 @@ export type DictationView = {
   languageCode: string
   languages: { code: string; name: string }[]
   detectAny: boolean
+  idleLang: string
+  level: number
   progress: number | null
   progressLabel: string
   ready: boolean
@@ -31,6 +33,8 @@ const emptyView = (): DictationView => ({
   languageCode: '',
   languages: [],
   detectAny: false,
+  idleLang: 'auto',
+  level: 0,
   progress: null,
   progressLabel: '',
   ready: false,
@@ -55,6 +59,7 @@ export class DictationController {
   private lastVoice = 0
   private started = 0
   private detecting = false
+  private lastLevelEmit = 0
   private fileWaiters: Array<(msg: Record<string, unknown>) => void> = []
 
   constructor(config: Config) {
@@ -95,10 +100,34 @@ export class DictationController {
 
   private refreshLangs() {
     const codes = this.config.preferred_languages.length ? this.config.preferred_languages : ['en']
+    let idleLang = this.view.idleLang || 'auto'
+    if (idleLang !== 'auto' && !packForLang(idleLang)) {
+      idleLang = codes.length === 1 ? codes[0] : 'auto'
+    }
     this.setView({
       languages: codes.map((code) => ({ code, name: languageName(code) })),
-      language: this.view.languageCode ? languageName(this.view.languageCode) : preferredLabel(this.config),
+      idleLang,
+      language: this.view.dictating
+        ? this.view.language
+        : idleLang === 'auto'
+          ? preferredLabel(this.config)
+          : languageName(idleLang),
+      languageCode: this.view.dictating ? this.view.languageCode : idleLang === 'auto' ? '' : idleLang,
     })
+  }
+
+  setIdleLanguage(code: string) {
+    const idleLang = code === 'auto' ? 'auto' : normalizeLang(code)
+    this.setView({
+      idleLang,
+      detectAny: idleLang === 'auto',
+      language: idleLang === 'auto' ? preferredLabel(this.config) : languageName(idleLang),
+      languageCode: idleLang === 'auto' ? '' : idleLang,
+    })
+    if (this.view.dictating) {
+      if (idleLang === 'auto') void this.detectAnyLanguage()
+      else void this.setLanguage(idleLang)
+    }
   }
 
   async boot(): Promise<void> {
@@ -132,7 +161,7 @@ export class DictationController {
         ready: true,
         progress: null,
         progressLabel: '',
-        language: preferredLabel(this.config),
+        language: this.view.idleLang === 'auto' ? preferredLabel(this.config) : languageName(this.view.idleLang),
       })
     } catch (err) {
       this.setView({
@@ -141,12 +170,6 @@ export class DictationController {
         ready: false,
       })
     }
-  }
-
-  private allowedLangs(): string[] {
-    if (this.detectAny) return []
-    if (this.config.preferred_languages.length) return this.config.preferred_languages
-    return []
   }
 
   async start(): Promise<void> {
@@ -163,26 +186,30 @@ export class DictationController {
     this.chunks = []
     this.sessionReady = false
     this.speechSeen = false
-    this.detectAny = false
-    this.allowed = this.allowedLangs()
-    if (this.allowed.length === 0) this.allowed = await downloadedLanguages()
-    this.sessionLang = this.allowed.length === 1 ? this.allowed[0] : 'auto'
+    this.detectAny = this.view.idleLang === 'auto'
+    this.allowed =
+      this.view.idleLang !== 'auto'
+        ? [this.view.idleLang]
+        : await downloadedLanguages()
+    if (this.allowed.length === 0) {
+      this.allowed = this.config.preferred_languages.length ? this.config.preferred_languages : ['en']
+    }
+    this.sessionLang = this.view.idleLang !== 'auto' ? this.view.idleLang : this.allowed.length === 1 ? this.allowed[0] : 'auto'
     this.started = performance.now()
     this.lastVoice = this.started
     this.setView({
       mode: 'listening',
       dictating: true,
       transcript: '',
-      detectAny: false,
+      detectAny: this.detectAny,
+      level: 0,
       status: this.sessionLang === 'auto' ? 'Listening… detecting language' : 'Listening…',
       languageCode: this.sessionLang === 'auto' ? '' : this.sessionLang,
       language: this.sessionLang === 'auto' ? 'Detecting…' : languageName(this.sessionLang),
     })
     try {
       if (this.sessionLang !== 'auto') {
-        const file = await runtime.ensureLang(this.sessionLang)
-        runtime.startSession(file, this.sessionLang, this.sessionLang)
-        this.sessionReady = true
+        await this.beginLanguage(this.sessionLang)
       }
       this.mic = await openMic((pcm) => this.onAudio(pcm), true)
     } catch (err) {
@@ -190,6 +217,7 @@ export class DictationController {
       this.setView({
         mode: 'error',
         dictating: false,
+        level: 0,
         status: err instanceof Error ? err.message : 'No microphone found',
       })
     }
@@ -200,6 +228,10 @@ export class DictationController {
     this.chunks.push(pcm)
     const level = rms(pcm)
     const now = performance.now()
+    if (now - this.lastLevelEmit > 70) {
+      this.lastLevelEmit = now
+      this.setView({ level })
+    }
     if (level > 0.015) {
       this.speechSeen = true
       this.lastVoice = now
@@ -329,6 +361,7 @@ export class DictationController {
       mode: 'hidden',
       dictating: false,
       transcript: text,
+      level: 0,
       status: 'Ready',
     })
     this.committed = ''
@@ -340,11 +373,6 @@ export class DictationController {
     if (!this.view.dictating) return
     this.stopMic()
     runtime.stopSession()
-    const text = (this.partial || this.committed).trim()
-    if (this.config.save_history && text) {
-      await pushHistory(text)
-      this.historyListeners.forEach((fn) => fn())
-    }
     this.committed = ''
     this.partial = ''
     this.chunks = []
@@ -352,6 +380,7 @@ export class DictationController {
       mode: 'hidden',
       dictating: false,
       transcript: '',
+      level: 0,
       status: 'Ready',
     })
   }

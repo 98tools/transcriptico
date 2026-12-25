@@ -1,164 +1,203 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Copy, Mic, Square } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppState } from '../app/useAppState'
-import { isRtlText } from '../lib/languages'
+import { transcribeAudioFile } from '../engine/files'
+import { appendText } from '../engine/text'
+import { AUDIO_ACCEPT } from '../lib/audio'
+import { saveConfig } from '../lib/app-config'
+import { LANGUAGES, isRtlText } from '../lib/languages'
+import { pushHistory } from '../lib/history'
 import { ProgressBar } from '../components/ProgressBar'
 
 export function DictatePage() {
-  const { view, field, setField, controller } = useAppState()
-  const [copied, setCopied] = useState(false)
-  const shown = view?.transcript || (view?.dictating ? 'Listening…' : '')
-  const rtl = isRtlText(shown || field)
+  const { view, field, setField, controller, config, setConfig, refreshHistory, bootError } = useAppState()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [fileStatus, setFileStatus] = useState('')
+  const [fileProgress, setFileProgress] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
+
+  const dictating = !!view?.dictating
+  const live = dictating ? view?.transcript ?? '' : ''
+  const shown = live ? appendText(field, live) : field
+  const rtl = isRtlText(shown)
+  const ready = !!view?.ready
+  const idleLang = view?.idleLang ?? 'auto'
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && view?.dictating) {
+      if (event.key === 'Escape' && dictating) {
         event.preventDefault()
         void controller?.cancel()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [controller, view?.dictating])
+  }, [controller, dictating])
 
-  const chips = view?.languages ?? []
-  const action = useMemo(() => {
-    if (view?.mode === 'error') return 'Retry'
-    if (view?.dictating) return 'Done'
-    return 'Dictate'
-  }, [view?.dictating, view?.mode])
-
-  async function copyTranscript() {
-    const text = view?.transcript || field
-    if (!text) return
-    await navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1200)
+  async function chooseLanguage(code: string) {
+    if (code === 'auto') {
+      controller?.setIdleLanguage('auto')
+      return
+    }
+    const next = await saveConfig({
+      ...config,
+      language: code,
+      preferred_languages: [code],
+    })
+    setConfig(next)
+    controller?.setIdleLanguage(code)
+    await controller?.boot()
   }
 
-  return (
-    <div className="grid gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Dictate</h1>
-          <p className="mt-1 text-sm text-zinc-500">Speak, then edit the transcript in the box below.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {view?.dictating && (
-            <button
-              type="button"
-              onClick={() => void controller?.cancel()}
-              className="rounded-xl border border-zinc-300 px-4 py-2 text-sm font-medium dark:border-zinc-700"
-            >
-              Cancel
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void copyTranscript()}
-            className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 px-4 py-2 text-sm font-medium dark:border-zinc-700"
-          >
-            <Copy size={16} />
-            {copied ? 'Copied' : 'Copy'}
-          </button>
-          <button
-            type="button"
-            disabled={!view?.ready && view?.mode !== 'error'}
-            onClick={() => {
-              if (view?.mode === 'error') {
-                void controller?.boot()
-                return
-              }
-              void controller?.start()
-            }}
-            className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-white ${
-              view?.dictating ? 'bg-red-600' : 'bg-teal-600'
-            } disabled:opacity-50`}
-          >
-            {view?.dictating ? <Square size={16} /> : <Mic size={16} />}
-            {action}
-          </button>
-        </div>
-      </div>
+  async function runFiles(files: FileList | File[]) {
+    const list = Array.from(files)
+    if (!list.length || busy || dictating) return
+    if (!ready) {
+      setFileStatus('The speech models are still preparing.')
+      return
+    }
+    setBusy(true)
+    try {
+      let nextField = field
+      for (const file of list) {
+        const result = await transcribeAudioFile(file, config.preferred_languages, (update) => {
+          setFileStatus(update.status)
+          setFileProgress(update.progress)
+        })
+        if (result.text) {
+          nextField = appendText(nextField, list.length > 1 ? `${file.name}\n${result.text}` : result.text)
+          setField(nextField)
+          if (config.save_history) {
+            await pushHistory(result.text)
+            await refreshHistory()
+          }
+        }
+      }
+      setFileStatus(list.length > 1 ? `Done. Transcribed ${list.length} files.` : 'Done.')
+      setFileProgress(null)
+    } catch (err) {
+      setFileStatus(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
 
-      {(view?.mode === 'setup' || view?.mode === 'error') && (
-        <section
-          className={`rounded-2xl border p-4 ${
-            view.mode === 'error'
-              ? 'border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200'
-              : 'border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900'
+  const status =
+    bootError ||
+    fileStatus ||
+    (view?.mode === 'error' ? view.status : '') ||
+    (view?.mode === 'setup' ? view.status : '') ||
+    (dictating ? view?.status : '') ||
+    (ready ? 'Ready.' : view?.status ?? 'Loading…')
+
+  return (
+    <div
+      onDragOver={(event) => {
+        event.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node)) return
+        setDragging(false)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        setDragging(false)
+        void runFiles(event.dataTransfer.files)
+      }}
+    >
+      <div className="mt-[18px] mb-3 flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          disabled={(!ready && view?.mode !== 'error') || busy}
+          onClick={() => {
+            if (view?.mode === 'error') {
+              void controller?.boot()
+              return
+            }
+            void controller?.start()
+          }}
+          className={`rounded-lg border px-3 py-[7px] text-[15px] text-white disabled:opacity-50 ${
+            dictating
+              ? 'border-[#c23b2b] bg-[#c23b2b]'
+              : 'border-[#2f6fde] bg-[#2f6fde]'
           }`}
         >
-          <p className="font-medium">{view.mode === 'error' ? view.status : 'Preparing only the models you need'}</p>
-          {view.mode !== 'error' && <p className="mt-1 text-sm text-zinc-500">{view.status}</p>}
-          {view.progressLabel && <p className="mt-2 text-sm text-zinc-500">{view.progressLabel}</p>}
-          {view.mode === 'setup' && (
-            <div className="mt-3">
-              <ProgressBar value={view.progress} />
-            </div>
-          )}
-        </section>
+          {view?.mode === 'error' ? 'Retry' : dictating ? '■ Stop' : '● Record'}
+        </button>
+
+        <select
+          value={idleLang}
+          disabled={dictating || busy}
+          onChange={(event) => void chooseLanguage(event.target.value)}
+          className="min-w-[220px] flex-1 rounded-lg border border-[#e4e3df] bg-white px-3 py-[7px] text-[15px] dark:border-[#2e2e2b] dark:bg-[#1e1e1c]"
+        >
+          <option value="auto">Auto-detect language</option>
+          {LANGUAGES.map((lang) => (
+            <option key={lang.code} value={lang.code}>
+              {lang.name}
+            </option>
+          ))}
+        </select>
+
+        <button
+          type="button"
+          disabled={busy || dictating}
+          onClick={() => inputRef.current?.click()}
+          className="rounded-lg border border-[#e4e3df] bg-white px-3 py-[7px] text-[15px] disabled:opacity-50 dark:border-[#2e2e2b] dark:bg-[#1e1e1c]"
+        >
+          Transcribe a file…
+        </button>
+
+        <button
+          type="button"
+          disabled={!shown || dictating}
+          onClick={() => {
+            setField('')
+            setFileStatus('')
+          }}
+          className="rounded-lg border border-[#e4e3df] bg-white px-3 py-[7px] text-[15px] disabled:opacity-50 dark:border-[#2e2e2b] dark:bg-[#1e1e1c]"
+        >
+          Clear
+        </button>
+      </div>
+
+      <p className="my-2 min-h-5 text-[13px] text-[#6b6b66] dark:text-[#a3a39d]">
+        {status}
+        {view?.progressLabel ? ` ${view.progressLabel}` : ''}
+      </p>
+      {(view?.mode === 'setup' || fileProgress != null) && (
+        <div className="mb-2">
+          <ProgressBar value={fileProgress ?? view?.progress ?? null} />
+        </div>
+      )}
+      {dictating && view?.language && (
+        <p className="-mt-1 mb-2 text-[12px] tabular-nums text-[#6b6b66] dark:text-[#a3a39d]">{view.language}</p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-        <section className="rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <p className="text-sm font-medium text-zinc-500">Live transcript</p>
-            <p className="text-sm text-teal-700 dark:text-teal-300">{view?.language}</p>
-          </div>
-          <div
-            className={`min-h-48 whitespace-pre-wrap text-lg leading-8 ${rtl ? 'text-right' : 'text-left'}`}
-            dir={rtl ? 'rtl' : 'ltr'}
-          >
-            {shown || <span className="text-zinc-400">Press Dictate and start speaking.</span>}
-          </div>
-          {view?.dictating && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              {chips.map((lang) => {
-                const on = view.languageCode === lang.code && !view.detectAny
-                return (
-                  <button
-                    key={lang.code}
-                    type="button"
-                    onClick={() => void controller?.setLanguage(lang.code)}
-                    className={`rounded-full border px-3 py-1 text-sm ${
-                      on
-                        ? 'border-teal-600 bg-teal-600 text-white'
-                        : 'border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950'
-                    }`}
-                  >
-                    {lang.name}
-                  </button>
-                )
-              })}
-              <button
-                type="button"
-                onClick={() => void controller?.detectAnyLanguage()}
-                className={`rounded-full border px-3 py-1 text-sm ${
-                  view.detectAny
-                    ? 'border-teal-600 bg-teal-600 text-white'
-                    : 'border-zinc-300 bg-white dark:border-zinc-700 dark:bg-zinc-950'
-                }`}
-              >
-                Any language
-              </button>
-            </div>
-          )}
-        </section>
+      <textarea
+        value={shown}
+        readOnly={dictating || busy}
+        onChange={(event) => setField(event.target.value)}
+        placeholder="Transcript appears here. Record, or drop an audio or video file on the page."
+        dir={rtl ? 'rtl' : 'ltr'}
+        className={`min-h-[200px] w-full resize-y rounded-[10px] border bg-white px-4 py-3.5 text-[17px] leading-[1.6] outline-none placeholder:text-[#a3a39d] dark:bg-[#1e1e1c] ${
+          dragging ? 'border-[#2f6fde]' : 'border-[#e4e3df] dark:border-[#2e2e2b]'
+        } ${rtl ? 'text-right' : 'text-left'}`}
+        style={{ maxHeight: '60vh' }}
+      />
 
-        <label className="grid gap-2">
-          <span className="text-sm font-medium text-zinc-500">Transcript</span>
-          <textarea
-            value={field}
-            onChange={(event) => setField(event.target.value)}
-            placeholder="The finished dictation lands here. You can edit it."
-            className={`min-h-64 rounded-3xl border border-zinc-200 bg-white p-5 text-base leading-7 shadow-sm outline-none focus:border-teal-600 dark:border-zinc-800 dark:bg-zinc-900 ${
-              isRtlText(field) ? 'text-right' : 'text-left'
-            }`}
-          />
-        </label>
-      </div>
-      <p className="text-sm text-zinc-500">Esc cancels dictation. Models download only for the languages you selected.</p>
+      <input
+        ref={inputRef}
+        type="file"
+        accept={AUDIO_ACCEPT}
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          if (event.target.files) void runFiles(event.target.files)
+          event.target.value = ''
+        }}
+      />
     </div>
   )
 }
