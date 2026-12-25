@@ -26,7 +26,7 @@ export function AppShell() {
     >
       <aside className="hidden w-60 shrink-0 flex-col border-r border-zinc-200 bg-white px-4 py-5 dark:border-zinc-800 dark:bg-zinc-900 md:flex">
         <div className="mb-8 flex items-center gap-3 px-1">
-          <img src={APP_LOGO_SRC} alt="" className="h-10 w-10 rounded-2xl" />
+          <img src={APP_LOGO_SRC} alt="" className="h-10 w-10 object-contain" />
           <div>
             <p className="text-base font-semibold tracking-tight">{APP_NAME}</p>
             <p className="text-xs text-zinc-500">Local speech-to-text</p>
@@ -61,7 +61,7 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-zinc-200 bg-white/90 px-4 py-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/90">
-          <img src={APP_LOGO_SRC} alt="" className="h-9 w-9 rounded-xl md:hidden" />
+          <img src={APP_LOGO_SRC} alt="" className="h-9 w-9 object-contain md:hidden" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold md:hidden">{APP_NAME}</p>
             <p className="truncate text-sm text-zinc-500 dark:text-zinc-400">{status}</p>

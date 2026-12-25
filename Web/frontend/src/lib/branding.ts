@@ -1,4 +1,4 @@
-import logoUrl from '../assets/transcriptico-mark.svg'
+import logoUrl from '../assets/transcriptico-logo.svg'
 import { resolveAssetUrl } from '../federation/resolveAssetUrl'
 
 export const APP_NAME = 'transcriptico'
