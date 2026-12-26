@@ -1,4 +1,4 @@
-FROM rust:1.85-bookworm AS build
+FROM rust:1.100-bookworm AS build
 WORKDIR /src
 COPY Linux/vendor/tinyasr Linux/vendor/tinyasr
 COPY Server Server
