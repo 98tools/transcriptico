@@ -4,6 +4,20 @@ Self-hosted speech-to-text for your own apps. Customers connect directly over We
 
 The API lives under `/ms/transcriptico-server`. The admin page is served by the same process.
 
+## Release files
+
+Linux release archives are published with the other transcriptico builds:
+
+- `transcriptico-server-<version>-linux-x64.tar.gz`
+- `transcriptico-server-<version>-linux-arm64.tar.gz`
+
+Each archive contains the `transcriptico-server` binary, this README, and the license.
+
+```bash
+tar -xzf transcriptico-server-<version>-linux-x64.tar.gz
+./transcriptico-server
+```
+
 ## Run
 
 Needs the stable Rust toolchain. From this folder:
@@ -25,13 +39,21 @@ Put TLS in front with Caddy, nginx, or Traefik. WebSockets need upgrade headers.
 
 ## Docker
 
-From the transcriptico repository root:
+The published image is `98tools/transcriptico-server`:
 
 ```bash
-docker build -f Server/Dockerfile -t transcriptico-server .
 docker run --rm -p 9853:9853 -v transcriptico-server:/data \
   -e TRANSCRIPTICO_SERVER_DATA=/data \
-  transcriptico-server
+  98tools/transcriptico-server:latest
+```
+
+To build it from the transcriptico repository root:
+
+```bash
+docker build -f Server/Dockerfile -t 98tools/transcriptico-server .
+docker run --rm -p 9853:9853 -v transcriptico-server:/data \
+  -e TRANSCRIPTICO_SERVER_DATA=/data \
+  98tools/transcriptico-server
 ```
 
 ## Integration
