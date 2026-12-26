@@ -13,3 +13,4 @@ Web/frontend/dist/
 Web/backend/node_modules/
 Web/backend/.wrangler/
 Web/.logs/
+/dist

@@ -2,6 +2,7 @@ import { decodeToMono16k } from '../lib/audio'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, packReady } from '../lib/models'
 import { runtime } from './runtime'
+import { transcribeOnServer } from './server'
 import { joinWords, type AsrWord } from './text'
 
 export type FileProgress = {
@@ -13,7 +14,21 @@ export async function transcribeAudioFile(
   file: File,
   preferred: string[],
   onProgress: (progress: FileProgress) => void,
+  options?: { engine?: 'local' | 'cloud'; language?: string },
 ): Promise<{ text: string; language: string }> {
+  if (options?.engine === 'cloud') {
+    const language = options.language && options.language !== 'auto'
+      ? options.language
+      : preferred.length === 1
+        ? preferred[0]
+        : 'auto'
+    onProgress({ status: `Sending ${file.name} to the server…`, progress: null })
+    const result = await transcribeOnServer(file, language)
+    return {
+      text: result.text.trim(),
+      language: languageName(result.language || language),
+    }
+  }
   onProgress({ status: `Decoding ${file.name}…`, progress: null })
   const pcm = await decodeToMono16k(await file.arrayBuffer())
   const downloaded = await downloadedLanguages()

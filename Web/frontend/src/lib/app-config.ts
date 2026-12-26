@@ -1,12 +1,15 @@
 import { languageName, normalizeLang, packForLang } from './languages'
 import { readJson, writeJson } from './storage'
 
+export type EngineMode = 'local' | 'cloud'
+
 export type Config = {
   language: string
   preferred_languages: string[]
   auto_stop: boolean
   silence_seconds: number
   save_history: boolean
+  engine: EngineMode
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -15,6 +18,7 @@ export const DEFAULT_CONFIG: Config = {
   auto_stop: true,
   silence_seconds: 3,
   save_history: false,
+  engine: 'local',
 }
 
 export function normalizeConfig(input: Partial<Config> | null | undefined): Config {
@@ -34,7 +38,12 @@ export function normalizeConfig(input: Partial<Config> | null | undefined): Conf
   cfg.language = cfg.preferred_languages.length === 1 ? cfg.preferred_languages[0] : 'auto'
   cfg.auto_stop = cfg.auto_stop !== false
   cfg.save_history = !!cfg.save_history
+  cfg.engine = cfg.engine === 'cloud' ? 'cloud' : 'local'
   return cfg
+}
+
+export function isCloudEngine(config: Config): boolean {
+  return config.engine === 'cloud'
 }
 
 export async function loadConfig(): Promise<Config> {

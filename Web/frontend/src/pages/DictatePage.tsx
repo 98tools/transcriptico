@@ -35,6 +35,12 @@ export function DictatePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [controller, dictating])
 
+  async function chooseEngine(engine: 'local' | 'cloud') {
+    if (engine === config.engine) return
+    const next = await saveConfig({ ...config, engine })
+    setConfig(next)
+  }
+
   async function chooseLanguage(code: string) {
     if (code === 'auto') {
       controller?.setIdleLanguage('auto')
@@ -54,7 +60,7 @@ export function DictatePage() {
     const list = Array.from(files)
     if (!list.length || busy || dictating) return
     if (!ready) {
-      setFileStatus('The speech models are still preparing.')
+      setFileStatus(config.engine === 'cloud' ? 'The transcriptico server is still preparing.' : 'The speech models are still preparing.')
       return
     }
     setBusy(true)
@@ -64,7 +70,7 @@ export function DictatePage() {
         const result = await transcribeAudioFile(file, config.preferred_languages, (update) => {
           setFileStatus(update.status)
           setFileProgress(update.progress)
-        })
+        }, { engine: config.engine, language: idleLang })
         if (result.text) {
           nextField = appendText(nextField, list.length > 1 ? `${file.name}\n${result.text}` : result.text)
           setField(nextField)
@@ -108,6 +114,24 @@ export function DictatePage() {
       }}
     >
       <div className="mt-[18px] mb-3 flex flex-wrap items-center gap-2.5">
+        <div className="inline-flex overflow-hidden rounded-lg border border-[#e4e3df] dark:border-[#2e2e2b]">
+          {(['local', 'cloud'] as const).map((engine) => (
+            <button
+              key={engine}
+              type="button"
+              disabled={dictating || busy}
+              onClick={() => void chooseEngine(engine)}
+              className={`px-3 py-[7px] text-[15px] disabled:opacity-50 ${
+                config.engine === engine
+                  ? 'bg-[#2f6fde] text-white'
+                  : 'bg-white text-[#1c1c1a] dark:bg-[#1e1e1c] dark:text-[#ececea]'
+              }`}
+            >
+              {engine === 'local' ? 'Local' : 'Cloud'}
+            </button>
+          ))}
+        </div>
+
         <button
           type="button"
           disabled={(!ready && view?.mode !== 'error') || busy}
@@ -200,7 +224,7 @@ export function DictatePage() {
         }}
       />
 
-      <ModelsPanel />
+      {config.engine === 'local' && <ModelsPanel />}
     </div>
   )
 }

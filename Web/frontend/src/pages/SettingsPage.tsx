@@ -14,6 +14,7 @@ export function SettingsPage() {
   const [autoStop, setAutoStop] = useState(config.auto_stop)
   const [silence, setSilence] = useState(config.silence_seconds)
   const [saveHistoryFlag, setSaveHistoryFlag] = useState(config.save_history)
+  const [engine, setEngine] = useState(config.engine)
   const [status, setStatus] = useState('Only packs for the languages you use are downloaded.')
   const [readyMap, setReadyMap] = useState<Record<string, boolean>>({})
   const [stored, setStored] = useState<string[]>([])
@@ -28,6 +29,7 @@ export function SettingsPage() {
     setAutoStop(config.auto_stop)
     setSilence(config.silence_seconds)
     setSaveHistoryFlag(config.save_history)
+    setEngine(config.engine)
   }
 
   useEffect(() => {
@@ -51,7 +53,13 @@ export function SettingsPage() {
     return { selected: selected.filter(match), rest: rest.filter(match) }
   }, [config.preferred_languages, query])
 
-  async function save(nextChecked = checked, nextAuto = autoStop, nextSilence = silence, nextHistory = saveHistoryFlag) {
+  async function save(
+    nextChecked = checked,
+    nextAuto = autoStop,
+    nextSilence = silence,
+    nextHistory = saveHistoryFlag,
+    nextEngine = engine,
+  ) {
     const codes = LANGUAGES.filter((lang) => nextChecked[lang.code]).map((lang) => lang.code)
     if (codes.length === 0) {
       setStatus('Choose at least one language.')
@@ -63,8 +71,14 @@ export function SettingsPage() {
       auto_stop: nextAuto,
       silence_seconds: nextSilence,
       save_history: nextHistory,
+      engine: nextEngine,
     })
     setConfig(next)
+    if (next.engine === 'cloud') {
+      setStatus('Using the transcriptico server. Browser models are not needed.')
+      await controller?.boot()
+      return
+    }
     const missing = []
     for (const pack of packsForLangs(next.preferred_languages)) {
       if (!(await packReady(pack))) missing.push(pack)
@@ -104,9 +118,11 @@ export function SettingsPage() {
           <span className="block">{lang.name}</span>
           <span className="text-xs text-zinc-400">{lang.code}</span>
         </span>
-        <span className={`text-xs ${readyMap[lang.pack] ? 'text-[#1d6f9c]' : 'text-zinc-500'}`}>
-          {readyMap[lang.pack] ? 'On device' : 'Not downloaded'}
-        </span>
+        {engine === 'local' && (
+          <span className={`text-xs ${readyMap[lang.pack] ? 'text-[#1d6f9c]' : 'text-zinc-500'}`}>
+            {readyMap[lang.pack] ? 'On device' : 'Not downloaded'}
+          </span>
+        )}
       </label>
     )
   }
@@ -114,8 +130,34 @@ export function SettingsPage() {
   return (
     <div className="grid gap-5">
       <p className="text-sm text-zinc-500">
-        Choose the languages you speak. Only those packs are downloaded.
+        Choose whether recognition runs in this browser or on the transcriptico server.
       </p>
+
+      <section className="grid gap-2">
+        <p className="font-medium">Recognition</p>
+        <div className="inline-flex overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700">
+          {(['local', 'cloud'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => {
+                setEngine(mode)
+                void save(checked, autoStop, silence, saveHistoryFlag, mode)
+              }}
+              className={`px-4 py-2 text-sm ${
+                engine === mode ? 'bg-[#2b8ec4] text-white' : 'bg-white dark:bg-zinc-950'
+              }`}
+            >
+              {mode === 'local' ? 'Local' : 'Cloud'}
+            </button>
+          ))}
+        </div>
+        <p className="text-sm text-zinc-500">
+          {engine === 'cloud'
+            ? 'Audio is sent to the transcriptico server. Browser models are not downloaded.'
+            : 'Recognition stays in this browser. Only the selected language packs are downloaded.'}
+        </p>
+      </section>
 
       <section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -177,7 +219,9 @@ export function SettingsPage() {
         </label>
       </section>
 
-      <p className="text-sm text-zinc-500">Stored packs: {stored.length ? stored.join(', ') : 'none yet'}.</p>
+      {engine === 'local' && (
+        <p className="text-sm text-zinc-500">Stored packs: {stored.length ? stored.join(', ') : 'none yet'}.</p>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <button

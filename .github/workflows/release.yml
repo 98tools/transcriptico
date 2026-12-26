@@ -217,6 +217,101 @@ jobs:
           path: dist/transcriptico-*-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
+  build-server:
+    name: Server ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            machine: "Advanced Micro Devices X86-64"
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: AArch64
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@v4
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential binutils pkg-config
+
+      - name: Fetch TinyASR
+        run: |
+          vendor="Linux/vendor/tinyasr"
+          if [ ! -f "$vendor/Cargo.toml" ]; then
+            git clone --filter=blob:none https://github.com/dkaraush/tinyasr.git "$vendor"
+            git -C "$vendor" checkout 27a9038d667b49350b529dfcadb45c210f98be75
+          fi
+          if [ ! -f "$vendor/Cargo.toml" ] || [ ! -d "$vendor/src" ] || [ ! -d "$vendor/include" ]; then
+            echo "TinyASR sources are missing from $vendor" >&2
+            exit 1
+          fi
+
+      - name: Select the native Rust toolchain
+        run: |
+          if [ "$RUNNER_ARCH" = "ARM64" ]; then
+            host_triple="aarch64-unknown-linux-gnu"
+          else
+            host_triple="x86_64-unknown-linux-gnu"
+          fi
+          rustup toolchain install "stable-$host_triple" --profile minimal
+          rustup default "stable-$host_triple"
+          rustc -vV
+          reported="$(rustc -vV | sed -n 's/^host: //p')"
+          if [ "$reported" != "$host_triple" ]; then
+            echo "Rust host is $reported, expected host: $host_triple" >&2
+            exit 1
+          fi
+
+      - name: Build the release executable
+        working-directory: Server
+        run: cargo build --release --locked
+
+      - name: Stage the release file
+        env:
+          ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tags must look like v0.1.0, got $tag" >&2
+            exit 1
+          fi
+          version="${tag#v}"
+          chmod +x Server/scripts/pack-release.sh
+          Server/scripts/pack-release.sh "$version" "$ARCH" "$MACHINE"
+
+          data="$(mktemp -d)"
+          TRANSCRIPTICO_SERVER_DATA="$data" TRANSCRIPTICO_SERVER_BIND=127.0.0.1:19853 \
+            Server/target/release/transcriptico-server >/tmp/transcriptico-server-release.log 2>&1 &
+          pid=$!
+          ok=0
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsS http://127.0.0.1:19853/ms/transcriptico-server/health >/dev/null; then
+              ok=1
+              break
+            fi
+            sleep 0.5
+          done
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          if [ "$ok" -ne 1 ]; then
+            echo "Server health check failed" >&2
+            cat /tmp/transcriptico-server-release.log >&2 || true
+            exit 1
+          fi
+
+      - name: Upload the release file
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.arch }}
+          path: dist/transcriptico-server-*-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
   build-android:
     name: Android
     runs-on: ubuntu-24.04
@@ -461,11 +556,12 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [build-windows, build-linux, build-android, build-ios]
+    needs: [build-windows, build-linux, build-server, build-android, build-ios]
     if: >
       always() &&
       needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success' &&
+      needs.build-server.result == 'success' &&
       needs.build-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -486,14 +582,18 @@ jobs:
           windows_arm64="dist/transcriptico-${version}-windows-arm64.exe"
           linux_x64="dist/transcriptico-${version}-linux-x64.tar.gz"
           linux_arm64="dist/transcriptico-${version}-linux-arm64.tar.gz"
+          server_x64="dist/transcriptico-server-${version}-linux-x64.tar.gz"
+          server_arm64="dist/transcriptico-server-${version}-linux-arm64.tar.gz"
           android="dist/transcriptico-${version}-android.apk"
           ios="dist/transcriptico-${version}-ios.ipa"
           test -f "$windows_x64"
           test -f "$windows_arm64"
           test -f "$linux_x64"
           test -f "$linux_arm64"
+          test -f "$server_x64"
+          test -f "$server_arm64"
           test -f "$android"
-          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64" "$android")
+          assets=("$windows_x64" "$windows_arm64" "$linux_x64" "$linux_arm64" "$server_x64" "$server_arm64" "$android")
           if [ -f "$ios" ]; then
             assets+=("$ios")
           else

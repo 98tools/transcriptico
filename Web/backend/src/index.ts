@@ -5,6 +5,7 @@ import { HttpError, errorHandler } from './middleware/error'
 import { catalogRoutes } from './routes/catalog'
 import { healthRoutes } from './routes/health'
 import { modelRoutes } from './routes/models'
+import { serverRoutes } from './routes/server'
 import type { Bindings } from './types'
 
 const app = new Hono<{ Bindings: Bindings }>()
@@ -14,7 +15,7 @@ app.use(
   cors({
     origin: (origin, c) =>
       resolveCorsOrigin(origin, parseAllowedOrigins(c.env.ALLOWED_ORIGINS)) ?? undefined,
-    allowMethods: ['GET', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'OPTIONS'],
     allowHeaders: ['Content-Type'],
     exposeHeaders: ['Content-Length'],
   }),
@@ -32,5 +33,6 @@ app.route('/ms/transcriptico/health', healthRoutes)
 app.route('/ms/transcriptico/api/v1/health', healthRoutes)
 app.route('/ms/transcriptico/api/v1/catalog', catalogRoutes)
 app.route('/ms/transcriptico/api/v1/models', modelRoutes)
+app.route('/ms/transcriptico/api/v1/server', serverRoutes)
 
 export default app

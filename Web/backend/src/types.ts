@@ -1,4 +1,7 @@
 export type Bindings = {
   ALLOWED_ORIGINS: string
   HF_MODELS: string
+  TRANSCRIPTICO_SERVER_URL?: string
+  TRANSCRIPTICO_SERVER_PUBLIC_URL?: string
+  TRANSCRIPTICO_SERVER_API_KEY?: string
 }
