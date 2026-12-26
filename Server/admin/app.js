@@ -289,7 +289,7 @@ function keysView() {
 
 function accessView() {
   const wrap = document.createElement('div')
-  wrap.append(heading('Access', 'Browser apps may connect only from these origins.'))
+  wrap.append(heading('Access', 'Other browser apps may connect only from these origins. The admin Try it page is always allowed.'))
   const cardEl = document.createElement('div')
   cardEl.className = 'card grid'
   cardEl.append($(`
@@ -470,6 +470,10 @@ async function toggleRecord(wrap) {
   render()
   try {
     const lang = document.getElementById('try-lang')?.value || 'auto'
+    if (!state.status?.ready) throw new Error('Models are still downloading. Wait until the server is ready.')
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('This browser blocked the microphone. Open the admin page over HTTPS, or use localhost.')
+    }
     const { token } = await api('/admin/try-token', { method: 'POST', body: JSON.stringify({ language: lang }) })
     media = await navigator.mediaDevices.getUserMedia({ audio: true })
     audioCtx = new AudioContext()
@@ -479,6 +483,11 @@ async function toggleRecord(wrap) {
     socket = new WebSocket(`${proto}://${location.host}${API}/v1/live`)
     socket.binaryType = 'arraybuffer'
     socket.onopen = () => socket.send(JSON.stringify({ type: 'start', token, language: lang }))
+    socket.onerror = () => {
+      setError(new Error('Could not open the live connection.'))
+      stopRecord()
+      render()
+    }
     socket.onmessage = (event) => {
       const msg = JSON.parse(event.data)
       if (msg.type === 'ready') state.tryStatus = 'Listening…'
@@ -533,6 +542,7 @@ async function transcribeFile(file, language) {
   state.tryText = ''
   render()
   try {
+    if (!state.status?.ready) throw new Error('Models are still downloading. Wait until the server is ready.')
     const { token } = await api('/admin/try-token', { method: 'POST', body: JSON.stringify({ language }) })
     const body = new FormData()
     body.append('file', file)
@@ -542,7 +552,7 @@ async function transcribeFile(file, language) {
       headers: { Authorization: 'Bearer ' + token },
       body,
     })
-    const data = await res.json()
+    const data = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(data.error || 'Transcription failed')
     state.tryText = data.text
     state.tryStatus = `Done. ${data.language}, ${data.duration.toFixed(1)}s`

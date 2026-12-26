@@ -121,7 +121,7 @@ async fn live_ws(
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    if !state.origin_allowed(origin.as_deref()) {
+    if !browser_origin_ok(&state, &headers, origin.as_deref()) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "origin_denied", "origin is not allowed"));
     }
     Ok(ws.on_upgrade(move |socket| handle_live(socket, state, query.token)))
@@ -421,7 +421,7 @@ async fn transcribe(
     let origin = headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok());
-    if !state.origin_allowed(origin) {
+    if !browser_origin_ok(&state, &headers, origin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "origin_denied", "origin is not allowed"));
     }
     let secret = bearer(headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()))
@@ -734,6 +734,50 @@ async fn try_token(
     require_admin(&state, &headers)?;
     let (token, expires_at) = state.mint_token(body.language);
     Ok(Json(json!({ "token": token, "expires_at": expires_at })))
+}
+
+fn browser_origin_ok(state: &AppState, headers: &HeaderMap, origin: Option<&str>) -> bool {
+    if origin_matches_request_host(origin, headers) {
+        return true;
+    }
+    state.origin_allowed(origin)
+}
+
+fn origin_matches_request_host(origin: Option<&str>, headers: &HeaderMap) -> bool {
+    let Some(origin) = origin.filter(|value| !value.is_empty()) else {
+        return false;
+    };
+    let Some(authority) = origin.split("://").nth(1).map(|value| value.trim_end_matches('/')) else {
+        return false;
+    };
+    request_hosts(headers)
+        .into_iter()
+        .any(|host| hosts_equal(authority, &host))
+}
+
+fn request_hosts(headers: &HeaderMap) -> Vec<String> {
+    let mut hosts = Vec::new();
+    for key in ["x-forwarded-host", "host"] {
+        if let Some(value) = headers.get(key).and_then(|v| v.to_str().ok()) {
+            for part in value.split(',') {
+                let host = part.trim();
+                if !host.is_empty() && !hosts.iter().any(|seen| seen == host) {
+                    hosts.push(host.to_string());
+                }
+            }
+        }
+    }
+    hosts
+}
+
+fn hosts_equal(origin_host: &str, request_host: &str) -> bool {
+    let origin_host = origin_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let request_host = request_host.trim().trim_end_matches('.').to_ascii_lowercase();
+    origin_host == request_host
+        || origin_host == format!("{request_host}:80")
+        || origin_host == format!("{request_host}:443")
+        || request_host == format!("{origin_host}:80")
+        || request_host == format!("{origin_host}:443")
 }
 
 fn require_api_key(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {

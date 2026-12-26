@@ -59,7 +59,7 @@ docker run --rm -p 9853:9853 -v transcriptico-server:/data \
 ## Integration
 
 1. In the admin page, create an API key. Keep it on your backend.
-2. Add your app origin under Access. The transcriptico web app uses origins such as `http://localhost:9851`, `http://localhost:5173`, and `https://98tools.com`.
+2. Add your app origin under Access. The transcriptico web app uses origins such as `http://localhost:9851`, `http://localhost:5173`, and `https://98tools.com`. The admin Try it page is allowed from the same address you used to open it.
 3. Your backend mints a short-lived token:
 
 ```bash
