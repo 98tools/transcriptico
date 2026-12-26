@@ -51,6 +51,17 @@ export default defineConfig(() => {
       port: 9851,
       cors: true,
       allowedHosts: ['dev2.99.web.tr', 'dev2-transcriptico.99.web.tr'],
+      proxy: {
+        '/ms/transcriptico-server': {
+          target: 'http://localhost:9853',
+          changeOrigin: true,
+          ws: true,
+        },
+        '/ms/transcriptico': {
+          target: 'http://localhost:9852',
+          changeOrigin: true,
+        },
+      },
       watch: {
         usePolling: true,
         interval: 300,
@@ -77,6 +88,17 @@ export default defineConfig(() => {
       headers: {
         'Cross-Origin-Opener-Policy': 'same-origin',
         'Cross-Origin-Embedder-Policy': 'credentialless',
+      },
+      proxy: {
+        '/ms/transcriptico-server': {
+          target: 'http://localhost:9853',
+          changeOrigin: true,
+          ws: true,
+        },
+        '/ms/transcriptico': {
+          target: 'http://localhost:9852',
+          changeOrigin: true,
+        },
       },
     },
   }

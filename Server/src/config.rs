@@ -29,6 +29,13 @@ fn default_origins() -> Vec<String> {
     vec![
         "http://localhost:9853".into(),
         "http://127.0.0.1:9853".into(),
+        "http://localhost:9851".into(),
+        "http://127.0.0.1:9851".into(),
+        "http://localhost:5173".into(),
+        "http://127.0.0.1:5173".into(),
+        "https://98tools.com".into(),
+        "https://dev2.99.web.tr".into(),
+        "https://dev2-transcriptico.99.web.tr".into(),
     ]
 }
 

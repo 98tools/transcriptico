@@ -1,0 +1,160 @@
+import { API_BASE } from '../lib/config-api'
+
+export type ServerSession = {
+  token: string
+  expires_at: string
+  server_url: string
+}
+
+export type ServerLiveEvent = {
+  type: string
+  text?: string
+  code?: string
+  name?: string
+  language?: string
+  message?: string
+  cancelled?: boolean
+}
+
+function trimSlash(value: string): string {
+  return value.replace(/\/$/, '')
+}
+
+export function resolveServerBase(serverUrl: string): string {
+  const raw = trimSlash(serverUrl || '')
+  const absolute = raw.startsWith('http')
+    ? raw
+    : `${location.origin}${raw.startsWith('/') ? raw : `/${raw}`}`
+  return absolute.endsWith('/ms/transcriptico-server') ? absolute : `${absolute}/ms/transcriptico-server`
+}
+
+export function serverWsUrl(serverUrl: string): string {
+  return `${resolveServerBase(serverUrl).replace(/^http/, 'ws')}/v1/live`
+}
+
+export function floatToPcm16(pcm: Float32Array): ArrayBuffer {
+  const out = new Int16Array(pcm.length)
+  for (let i = 0; i < pcm.length; i++) {
+    const sample = Math.max(-1, Math.min(1, pcm[i]))
+    out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff
+  }
+  return out.buffer
+}
+
+export async function fetchServerHealth(): Promise<{ ok: boolean; ready: boolean }> {
+  const res = await fetch(`${API_BASE}/api/v1/server/health`)
+  const data = (await res.json().catch(() => null)) as { ok?: boolean; ready?: boolean; error?: string } | null
+  if (!res.ok || !data) throw new Error(data?.error || 'The transcriptico server is not reachable.')
+  return { ok: !!data.ok, ready: !!data.ready }
+}
+
+export async function mintServerSession(language?: string): Promise<ServerSession> {
+  const res = await fetch(`${API_BASE}/api/v1/server/session`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ language: language || 'auto' }),
+  })
+  const data = (await res.json().catch(() => ({}))) as ServerSession & { error?: string }
+  if (!res.ok) throw new Error(data.error || 'Could not start a server session.')
+  return data
+}
+
+export async function transcribeOnServer(
+  file: File,
+  language: string,
+): Promise<{ text: string; language: string }> {
+  const session = await mintServerSession(language)
+  const body = new FormData()
+  body.append('file', file)
+  body.append('language', language || 'auto')
+  const res = await fetch(`${resolveServerBase(session.server_url)}/v1/transcribe`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${session.token}` },
+    body,
+  })
+  const data = (await res.json().catch(() => ({}))) as { text?: string; language?: string; error?: string }
+  if (!res.ok) throw new Error(data.error || 'Server transcription failed.')
+  return { text: data.text ?? '', language: data.language ?? language }
+}
+
+export class ServerLiveSession {
+  private socket: WebSocket | null = null
+  private startedOk = false
+  private resolveReady: (() => void) | null = null
+  private rejectReady: ((err: Error) => void) | null = null
+  private endWaiters: Array<(event: ServerLiveEvent) => void> = []
+  onEvent: ((event: ServerLiveEvent) => void) | null = null
+
+  async start(language: string): Promise<void> {
+    const session = await mintServerSession(language)
+    const ready = new Promise<void>((resolve, reject) => {
+      this.resolveReady = resolve
+      this.rejectReady = reject
+    })
+    const socket = new WebSocket(serverWsUrl(session.server_url))
+    this.socket = socket
+    socket.binaryType = 'arraybuffer'
+    socket.onopen = () => {
+      socket.send(JSON.stringify({ type: 'start', token: session.token, language: language || 'auto' }))
+    }
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(String(event.data)) as ServerLiveEvent
+      if (msg.type === 'ready') {
+        this.startedOk = true
+        this.resolveReady?.()
+        this.resolveReady = null
+        this.rejectReady = null
+      }
+      if (msg.type === 'error') {
+        const err = new Error(msg.message || 'Server recognition error')
+        this.rejectReady?.(err)
+        this.resolveReady = null
+        this.rejectReady = null
+      }
+      if (msg.type === 'end') {
+        this.endWaiters.forEach((fn) => fn(msg))
+        this.endWaiters = []
+      }
+      this.onEvent?.(msg)
+    }
+    socket.onerror = () => {
+      if (!this.startedOk) this.rejectReady?.(new Error('Could not connect to the transcriptico server.'))
+    }
+    socket.onclose = () => {
+      if (!this.startedOk) this.rejectReady?.(new Error('The server connection closed.'))
+      this.endWaiters.forEach((fn) => fn({ type: 'end', text: '' }))
+      this.endWaiters = []
+    }
+    await ready
+  }
+
+  push(pcm: Float32Array) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(floatToPcm16(pcm))
+    }
+  }
+
+  finishAndWait(): Promise<ServerLiveEvent> {
+    return new Promise((resolve) => {
+      this.endWaiters.push(resolve)
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        this.socket.send(JSON.stringify({ type: 'finish' }))
+      } else {
+        resolve({ type: 'end', text: '' })
+      }
+      setTimeout(() => resolve({ type: 'end', text: '' }), 8000)
+    })
+  }
+
+  cancel() {
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: 'cancel' }))
+    }
+    this.close()
+  }
+
+  close() {
+    this.socket?.close()
+    this.socket = null
+  }
+}

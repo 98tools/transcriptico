@@ -1,4 +1,5 @@
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useAppState } from '../app/useAppState'
 import { APP_NAME } from '../lib/branding'
 import { appPath, isFederated } from '../federation/basename'
 import { Distributions } from './Distributions'
@@ -7,10 +8,12 @@ import { SettingsPage } from '../pages/SettingsPage'
 
 export function AppShell() {
   const federated = isFederated()
+  const { config } = useAppState()
   const location = useLocation()
   const navigate = useNavigate()
   const historyOpen = location.pathname.endsWith('/history')
   const settingsOpen = location.pathname.endsWith('/settings')
+  const cloud = config.engine === 'cloud'
 
   function closePanel() {
     navigate(appPath())
@@ -25,7 +28,9 @@ export function AppShell() {
       <main className="mx-auto w-full max-w-[860px] px-4 py-6 pb-16">
         <h1 className="m-0 text-[20px] font-semibold">{APP_NAME}</h1>
         <p className="mt-0.5 text-[13px] text-[#6b6b66] dark:text-[#a3a39d]">
-          Speech recognition running in this page. No audio leaves the device.{' '}
+          {cloud
+            ? 'Speech recognition running on the transcriptico server.'
+            : 'Speech recognition running in this page. No audio leaves the device.'}{' '}
           <Link to={appPath('settings')} className="text-[#2f6fde] dark:text-[#6b9cf0]">
             Settings
           </Link>
