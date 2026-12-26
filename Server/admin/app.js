@@ -7,6 +7,7 @@ const state = {
   tryText: '',
   tryStatus: '',
   recording: false,
+  pendingLangs: null,
 }
 
 const $ = (html) => {
@@ -327,22 +328,54 @@ function modelsView() {
   const langs = document.createElement('div')
   langs.className = 'card'
   langs.style.marginTop = '14px'
+  const toolbar = document.createElement('div')
+  toolbar.className = 'row langs-toolbar'
+  toolbar.append($(`
+    <label class="select-all">
+      <input type="checkbox" id="select-all" />
+      <span>Select all</span>
+    </label>
+    <span class="help" id="lang-count"></span>
+  `))
+  langs.append(toolbar)
   const grid = document.createElement('div')
   grid.className = 'langs'
+  const enabledNow = state.pendingLangs || state.status.enabled_languages
   for (const lang of state.status.languages) {
     const label = document.createElement('label')
-    const checked = state.status.enabled_languages.includes(lang.code) ? 'checked' : ''
+    const checked = enabledNow.includes(lang.code) ? 'checked' : ''
     label.append($(`<input type="checkbox" value="${lang.code}" ${checked} /><span>${lang.name}</span>`))
     grid.append(label)
   }
   langs.append(grid)
+  const selectAll = toolbar.querySelector('#select-all')
+  const countEl = toolbar.querySelector('#lang-count')
+  const boxes = () => [...grid.querySelectorAll('input[type=checkbox]')]
+  function selectedLangs() {
+    return boxes().filter((el) => el.checked).map((el) => el.value)
+  }
+  function syncSelectAll() {
+    const all = boxes()
+    const selected = all.filter((el) => el.checked).length
+    selectAll.checked = all.length > 0 && selected === all.length
+    selectAll.indeterminate = selected > 0 && selected < all.length
+    countEl.textContent = `${selected} of ${all.length} selected`
+    state.pendingLangs = selectedLangs()
+  }
+  selectAll.onchange = () => {
+    for (const box of boxes()) box.checked = selectAll.checked
+    syncSelectAll()
+  }
+  grid.addEventListener('change', syncSelectAll)
+  syncSelectAll()
   const save = document.createElement('button')
   save.className = 'btn'
   save.style.marginTop = '12px'
   save.textContent = 'Save languages'
   save.onclick = async () => {
-    const enabled = [...grid.querySelectorAll('input:checked')].map((el) => el.value)
+    const enabled = selectedLangs()
     await api('/admin/models', { method: 'POST', body: JSON.stringify({ enabled_languages: enabled }) })
+    state.pendingLangs = null
     await refresh()
     render()
   }
