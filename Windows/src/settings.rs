@@ -753,7 +753,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         SelectObject(hdc, small_font);
         prep_text(hdc, theme.muted);
         let mut dictate_label = lay.dictate_label;
-        let dictate_label_w = wide("Dictate  ·  speak and write");
+        let dictate_label_w = wide("Writing  ·  speak and write");
         DrawTextW(
             hdc,
             dictate_label_w.as_ptr(),
@@ -786,7 +786,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         SelectObject(hdc, small_font);
         prep_text(hdc, theme.muted);
         let mut listen_label = lay.listen_label;
-        let listen_label_w = wide("Listen  ·  listen and display");
+        let listen_label_w = wide("Listening  ·  listen and display");
         DrawTextW(
             hdc,
             listen_label_w.as_ptr(),

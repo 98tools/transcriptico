@@ -21,8 +21,8 @@ use crate::history_ui::{HistoryWindow, WM_HISTORY_COPY, WM_HISTORY_INSERT};
 use crate::overlay::{bind_app, Overlay, OverlayMode};
 use crate::settings::{SettingsWindow, WM_SETTINGS_DOWNLOAD, WM_SETTINGS_HISTORY, WM_SETTINGS_SAVE};
 use crate::tray::{
-    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_HISTORY, ID_LIVE, ID_QUIT,
-    ID_SETTINGS, ID_STARTUP, WM_TRAY,
+    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_HISTORY, ID_QUIT, ID_SETTINGS,
+    ID_STARTUP, WM_TRAY,
 };
 use crate::winutil::{app_icon, apply_window_icons, wide, APP_NAME};
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -53,6 +53,7 @@ pub const WM_OVERLAY_MENU: u32 = WM_APP + 10;
 pub const WM_OVERLAY_SCROLL: u32 = WM_APP + 11;
 pub const WM_OVERLAY_SETTINGS: u32 = WM_APP + 12;
 pub const WM_OVERLAY_HISTORY: u32 = WM_APP + 15;
+pub const WM_OVERLAY_WRITE: u32 = WM_APP + 17;
 pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const HOTKEY_DICTATE: i32 = 1;
@@ -339,6 +340,10 @@ unsafe extern "system" fn wnd_proc(
             open_history(app);
             0
         }
+        WM_OVERLAY_WRITE => {
+            toggle_write(app);
+            0
+        }
         WM_HISTORY_COPY => {
             copy_history(app, wparam as HWND);
             0
@@ -387,7 +392,6 @@ unsafe extern "system" fn wnd_proc(
 fn handle_command(app: &mut App, id: u16) {
     match id {
         ID_DICTATE => toggle_dictate(app),
-        ID_LIVE => toggle_live(app),
         ID_SETTINGS => {
             app.settings_hwnd = SettingsWindow::open(app.settings_hwnd, &app.config);
         }
@@ -421,51 +425,126 @@ fn toggle_dictate(app: &mut App) {
     if app.dictating {
         finish_dictate(app);
     } else {
-        start_session(app, false);
+        start_session(app);
     }
 }
 
-fn toggle_live(app: &mut App) {
-    if app.dictating {
-        finish_dictate(app);
+fn session_source(app: &App) -> crate::config::AudioSource {
+    if app.config.write {
+        app.config.dictate_source
     } else {
-        start_session(app, true);
+        app.config.listen_source
     }
 }
 
-fn start_session(app: &mut App, live: bool) {
+fn listening_status(app: &App) -> String {
+    if !app.config.write
+        && app.config.listen_source.desktop_on()
+        && !app.config.listen_source.mic_on()
+    {
+        "Listening to PC audio…".into()
+    } else {
+        "Listening…".into()
+    }
+}
+
+fn apply_writing_runtime(app: &mut App) {
+    let write = app.config.write;
+    app.live = !write;
+    app.overlay.state.live = !write;
+    app.overlay.state.write = write;
+    if write {
+        if app.target.is_null() {
+            app.target = inject::remember_target();
+            app.focus_key = inject::focused_target();
+        }
+        app.follow_focus = app.config.follow_focus;
+        app.refocus_target = app.config.refocus_target && !app.follow_focus;
+    } else {
+        app.follow_focus = false;
+        app.refocus_target = false;
+    }
+    app.overlay.state.follow_focus = app.follow_focus;
+    app.overlay.state.status = listening_status(app);
+    let _ = app.cmd_tx.send(EngineCmd::SetAutoStop(write && app.config.auto_stop));
+    let _ = app.cmd_tx.send(EngineCmd::SetFollowFocus(app.follow_focus));
+}
+
+fn restart_capture(app: &mut App) -> Result<(), String> {
+    app.capture_running.store(false, Ordering::SeqCst);
+    app._capture = None;
+    app.capture_running.store(true, Ordering::SeqCst);
+    match start_capture(
+        session_source(app),
+        app.audio_tx.clone(),
+        app.capture_running.clone(),
+    ) {
+        Ok(cap) => {
+            app._capture = Some(cap);
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn stop_session_error(app: &mut App, error: String) {
+    app.capture_running.store(false, Ordering::SeqCst);
+    app._capture = None;
+    app.dictating = false;
+    app.live = false;
+    app.overlay.state.live = false;
+    unsafe {
+        UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
+    }
+    app.overlay.state.status = error;
+    app.overlay.show(OverlayMode::Error);
+}
+
+fn toggle_write(app: &mut App) {
+    if !app.dictating {
+        return;
+    }
+    app.config.write = !app.config.write;
+    app.config.save();
+    apply_writing_runtime(app);
+    if app.config.write {
+        // Later writing starts from new speech. Do not dump the earlier captions.
+        app.pending_insert.clear();
+        app.last_commit_len = 0;
+    }
+    app.overlay.refresh();
+    if let Err(e) = restart_capture(app) {
+        stop_session_error(app, e);
+    }
+}
+
+fn start_session(app: &mut App) {
     if !app.ready {
         app.overlay.state.status = "Still preparing models…".into();
         app.overlay.show(OverlayMode::Setup);
         let _ = app.cmd_tx.send(EngineCmd::Prepare);
         return;
     }
-    app.live = live;
-    app.overlay.state.live = live;
-    if live {
-        app.target = std::ptr::null_mut();
-        app.follow_focus = false;
-        app.refocus_target = false;
-        app.focus_key = None;
-    } else {
+    let write = app.config.write;
+    app.live = !write;
+    app.overlay.state.live = !write;
+    app.overlay.state.write = write;
+    if write {
         app.target = inject::remember_target();
         app.follow_focus = app.config.follow_focus;
         app.refocus_target = app.config.refocus_target && !app.follow_focus;
         app.focus_key = inject::focused_target();
+    } else {
+        app.target = std::ptr::null_mut();
+        app.follow_focus = false;
+        app.refocus_target = false;
+        app.focus_key = None;
     }
     app.dictating = true;
     app.last_commit_len = 0;
     app.pending_insert.clear();
     app.session_text.clear();
-    app.overlay.state.status = if live {
-        if app.config.listen_source.desktop_on() && !app.config.listen_source.mic_on() {
-            "Listening to PC audio…".into()
-        } else {
-            "Listening…".into()
-        }
-    } else {
-        "Listening…".into()
-    };
+    app.overlay.state.status = listening_status(app);
     app.overlay.state.transcript.clear();
     app.overlay.state.language = app.config.preferred_label();
     app.overlay.state.language_code.clear();
@@ -485,29 +564,20 @@ fn start_session(app: &mut App, live: bool) {
         );
     }
     app.capture_running.store(true, Ordering::SeqCst);
-    let source = if live {
-        app.config.listen_source
-    } else {
-        app.config.dictate_source
-    };
-    match start_capture(source, app.audio_tx.clone(), app.capture_running.clone()) {
+    match start_capture(
+        session_source(app),
+        app.audio_tx.clone(),
+        app.capture_running.clone(),
+    ) {
         Ok(cap) => app._capture = Some(cap),
         Err(e) => {
-            app.capture_running.store(false, Ordering::SeqCst);
-            app.dictating = false;
-            app.live = false;
-            app.overlay.state.live = false;
-            unsafe {
-                UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
-            }
-            app.overlay.state.status = e;
-            app.overlay.show(OverlayMode::Error);
+            stop_session_error(app, e);
             return;
         }
     }
     let _ = app.cmd_tx.send(EngineCmd::Start {
         preferred: app.config.preferred_languages.clone(),
-        auto_stop: if live { false } else { app.config.auto_stop },
+        auto_stop: if write { app.config.auto_stop } else { false },
         silence_seconds: app.config.silence_seconds,
         follow_focus: app.follow_focus,
     });

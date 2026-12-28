@@ -27,6 +27,7 @@ pub struct OverlayState {
     pub lang_menu_scroll: i32,
     pub follow_focus: bool,
     pub live: bool,
+    pub write: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -45,6 +46,7 @@ impl OverlayState {
             lang_menu_scroll: 0,
             follow_focus: false,
             live: false,
+            write: true,
             transcript: String::new(),
             level: 0.0,
             progress: None,
@@ -359,7 +361,7 @@ pub fn display_text(state: &OverlayState) -> String {
 
 fn overlay_size(app: &App) -> Vec2 {
     let expanded = app.hover || app.overlay.lang_menu_open || app.selecting;
-    let width = if expanded { 520.0 } else { 440.0 };
+    let width = if expanded { 560.0 } else { 440.0 };
     let lines = display_text(&app.overlay).chars().filter(|c| *c == '\n').count() + 1;
     let text_h = if expanded {
         (lines as f32 * 22.0).clamp(44.0, 132.0)
@@ -459,6 +461,11 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
                 }
                 if pill(ui, if app.copied { "Copied" } else { "Copy" }, theme, false).clicked() {
                     app.copy_overlay();
+                }
+                if app.overlay.mode == OverlayMode::Listening
+                    && pill(ui, "Writing", theme, app.overlay.write).clicked()
+                {
+                    app.send(UiCmd::ToggleWrite);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if app.overlay.mode == OverlayMode::Setup {
@@ -650,10 +657,10 @@ fn draw_settings(ui: &mut egui::Ui, app: &mut App) {
     });
     ui.checkbox(&mut app.settings.save_history, "Save dictation history");
     ui.add_space(4.0);
-    ui.label("Dictate  ·  speak and write");
+    ui.label("Writing  ·  speak and write");
     source_row(ui, &mut app.settings.dictate_source, theme);
     ui.add_space(4.0);
-    ui.label("Listen  ·  listen and display");
+    ui.label("Listening  ·  listen and display");
     source_row(ui, &mut app.settings.listen_source, theme);
     if ui.button("Open history").clicked() {
         app.send(UiCmd::History);

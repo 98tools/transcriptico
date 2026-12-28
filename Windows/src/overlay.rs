@@ -55,6 +55,7 @@ pub struct OverlayState {
     pub lang_menu_scroll: i32,
     pub follow_focus: bool,
     pub live: bool,
+    pub write: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -125,6 +126,7 @@ impl Overlay {
                 lang_menu_scroll: 0,
                 follow_focus: false,
                 live: false,
+                write: true,
                 transcript: String::new(),
                 level: 0.0,
                 progress: None,
@@ -208,7 +210,7 @@ impl Overlay {
     fn layout(&mut self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0;
         let expanded = self.expanded();
-        let w = ((if expanded { 520.0 } else { 440.0 }) * dpi) as i32;
+        let w = ((if expanded { 560.0 } else { 440.0 }) * dpi) as i32;
         let text_h = self.measure_text_height(w, dpi, expanded);
         let mut h = (16.0 * dpi) as i32 + text_h + (16.0 * dpi) as i32;
         if self.state.progress.is_some() {
@@ -725,6 +727,24 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
             theme.text,
             small_font,
         );
+        if overlay.state.mode == OverlayMode::Listening {
+            draw_button(
+                hdc,
+                buttons.write,
+                "Writing",
+                if overlay.state.write {
+                    theme.accent
+                } else {
+                    theme.bg_elev
+                },
+                if overlay.state.write {
+                    theme.accent_text
+                } else {
+                    theme.text
+                },
+                small_font,
+            );
+        }
         if overlay.state.mode != OverlayMode::Setup {
             draw_button(
                 hdc,
@@ -1247,6 +1267,7 @@ struct ActionButtons {
     settings: RECT,
     history: RECT,
     copy: RECT,
+    write: RECT,
     cancel: RECT,
     done: RECT,
 }
@@ -1274,6 +1295,13 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         right: history.right + (8.0 * dpi) as i32 + copy_w,
         bottom: top + bh,
     };
+    let write_w = (76.0 * dpi) as i32;
+    let write = RECT {
+        left: copy.right + (8.0 * dpi) as i32,
+        top,
+        right: copy.right + (8.0 * dpi) as i32 + write_w,
+        bottom: top + bh,
+    };
     let bw = (68.0 * dpi) as i32;
     let done = RECT {
         left: w - pad - bw,
@@ -1295,6 +1323,7 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         settings,
         history,
         copy,
+        write,
         cancel,
         done,
     }
@@ -1316,6 +1345,7 @@ unsafe fn hits_control(overlay: &Overlay, hwnd: HWND, x: i32, y: i32) -> bool {
     if hit(buttons.settings, x, y)
         || hit(buttons.history, x, y)
         || hit(buttons.copy, x, y)
+        || (overlay.state.mode == OverlayMode::Listening && hit(buttons.write, x, y))
         || hit(buttons.done, x, y)
         || hit(buttons.cancel, x, y)
     {
@@ -1379,6 +1409,15 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     if hit(buttons.copy, x, y) {
         overlay.copy_transcript();
         InvalidateRect(hwnd, std::ptr::null(), 0);
+        return;
+    }
+    if overlay.state.mode == OverlayMode::Listening && hit(buttons.write, x, y) {
+        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+            target,
+            crate::WM_OVERLAY_WRITE,
+            0,
+            0,
+        );
         return;
     }
     if overlay.state.mode != OverlayMode::Setup && hit(buttons.done, x, y) {

@@ -79,6 +79,7 @@ pub enum UiCmd {
     ScrollMenu(i32),
     Settings,
     History,
+    ToggleWrite,
     SaveSettings,
     DownloadChecked,
     HistoryCopy,
@@ -305,7 +306,6 @@ impl App {
     fn handle_tray(&mut self, cmd: TrayCmd) {
         match cmd {
             TrayCmd::Dictate => self.toggle_dictate(),
-            TrayCmd::Live => self.toggle_live(),
             TrayCmd::Settings => self.open_settings(),
             TrayCmd::History => self.open_history(),
             TrayCmd::DownloadAll => {
@@ -341,6 +341,7 @@ impl App {
             UiCmd::ScrollMenu(delta) => self.scroll_language_menu(delta),
             UiCmd::Settings => self.open_settings(),
             UiCmd::History => self.open_history(),
+            UiCmd::ToggleWrite => self.toggle_write(),
             UiCmd::SaveSettings => self.save_settings(),
             UiCmd::DownloadChecked => self.download_checked(),
             UiCmd::HistoryCopy => self.copy_history(),
@@ -354,19 +355,104 @@ impl App {
         if self.dictating {
             self.finish_dictate();
         } else {
-            self.start_session(false);
+            self.start_session();
         }
     }
 
-    fn toggle_live(&mut self) {
-        if self.dictating {
-            self.finish_dictate();
+    fn session_source(&self) -> crate::config::AudioSource {
+        if self.config.write {
+            self.config.dictate_source
         } else {
-            self.start_session(true);
+            self.config.listen_source
         }
     }
 
-    fn start_session(&mut self, live: bool) {
+    fn listening_status(&self) -> String {
+        if !self.config.write
+            && self.config.listen_source.desktop_on()
+            && !self.config.listen_source.mic_on()
+        {
+            "Listening to PC audio…".into()
+        } else {
+            "Listening…".into()
+        }
+    }
+
+    fn apply_writing_runtime(&mut self) {
+        let write = self.config.write;
+        self.live = !write;
+        self.overlay.live = !write;
+        self.overlay.write = write;
+        if write {
+            if self.target.id.is_empty() {
+                self.target = inject::remember_target();
+                self.focus_key = inject::focused_target();
+            }
+            self.follow_focus = self.config.follow_focus;
+            self.refocus_target = self.config.refocus_target && !self.follow_focus;
+        } else {
+            self.follow_focus = false;
+            self.refocus_target = false;
+        }
+        self.overlay.follow_focus = self.follow_focus;
+        self.overlay.status = self.listening_status();
+        let _ = self
+            .cmd_tx
+            .send(EngineCmd::SetAutoStop(write && self.config.auto_stop));
+        let _ = self.cmd_tx.send(EngineCmd::SetFollowFocus(self.follow_focus));
+    }
+
+    fn restart_capture(&mut self) -> Result<(), String> {
+        self.capture_running.store(false, Ordering::SeqCst);
+        self.capture = None;
+        self.capture_running.store(true, Ordering::SeqCst);
+        match start_capture(
+            self.session_source(),
+            self.audio_tx.clone(),
+            self.capture_running.clone(),
+        ) {
+            Ok(cap) => {
+                self.capture = Some(cap);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn stop_session_error(&mut self, error: String) {
+        self.capture_running.store(false, Ordering::SeqCst);
+        self.capture = None;
+        self.dictating = false;
+        self.live = false;
+        self.overlay.live = false;
+        self.overlay.status = error;
+        self.overlay.show(OverlayMode::Error);
+    }
+
+    fn toggle_write(&mut self) {
+        if !self.dictating {
+            return;
+        }
+        self.config.write = !self.config.write;
+        self.config.save();
+        if self.config.write {
+            if let Err(e) = inject::ensure_keyboard() {
+                self.config.write = false;
+                self.config.save();
+                self.overlay.status = e;
+                return;
+            }
+            // Later writing starts from new speech. Do not dump the earlier captions.
+            self.pending_insert.clear();
+            self.last_commit_len = 0;
+        }
+        self.apply_writing_runtime();
+        if let Err(e) = self.restart_capture() {
+            self.stop_session_error(e);
+        }
+    }
+
+    fn start_session(&mut self) {
         if !self.ready {
             self.settings_open = false;
             self.history_open = false;
@@ -375,18 +461,20 @@ impl App {
             let _ = self.cmd_tx.send(EngineCmd::Prepare);
             return;
         }
-        self.live = live;
-        self.overlay.live = live;
-        if live {
-            self.target = Target::empty();
-            self.follow_focus = false;
-            self.refocus_target = false;
-            self.focus_key = None;
-        } else {
+        let write = self.config.write;
+        self.live = !write;
+        self.overlay.live = !write;
+        self.overlay.write = write;
+        if write {
             self.target = inject::remember_target();
             self.follow_focus = self.config.follow_focus;
             self.refocus_target = self.config.refocus_target && !self.follow_focus;
             self.focus_key = inject::focused_target();
+        } else {
+            self.target = Target::empty();
+            self.follow_focus = false;
+            self.refocus_target = false;
+            self.focus_key = None;
         }
         self.pending_focus = None;
         self.dictating = true;
@@ -395,15 +483,7 @@ impl App {
         self.session_text.clear();
         self.settings_open = false;
         self.history_open = false;
-        self.overlay.status = if live {
-            if self.config.listen_source.desktop_on() && !self.config.listen_source.mic_on() {
-                "Listening to PC audio…".into()
-            } else {
-                "Listening…".into()
-            }
-        } else {
-            "Listening…".into()
-        };
+        self.overlay.status = self.listening_status();
         self.overlay.transcript.clear();
         self.overlay.language = self.config.preferred_label();
         self.overlay.language_code.clear();
@@ -418,7 +498,7 @@ impl App {
         self.sel_anchor = None;
         self.sel_caret = None;
         self.overlay.show(OverlayMode::Listening);
-        if !live {
+        if write {
             if let Err(e) = inject::ensure_keyboard() {
                 self.dictating = false;
                 self.live = false;
@@ -429,26 +509,20 @@ impl App {
             }
         }
         self.capture_running.store(true, Ordering::SeqCst);
-        let source = if live {
-            self.config.listen_source
-        } else {
-            self.config.dictate_source
-        };
-        match start_capture(source, self.audio_tx.clone(), self.capture_running.clone()) {
+        match start_capture(
+            self.session_source(),
+            self.audio_tx.clone(),
+            self.capture_running.clone(),
+        ) {
             Ok(cap) => self.capture = Some(cap),
             Err(e) => {
-                self.capture_running.store(false, Ordering::SeqCst);
-                self.dictating = false;
-                self.live = false;
-                self.overlay.live = false;
-                self.overlay.status = e;
-                self.overlay.show(OverlayMode::Error);
+                self.stop_session_error(e);
                 return;
             }
         }
         let _ = self.cmd_tx.send(EngineCmd::Start {
             preferred: self.config.preferred_languages.clone(),
-            auto_stop: if live { false } else { self.config.auto_stop },
+            auto_stop: if write { self.config.auto_stop } else { false },
             silence_seconds: self.config.silence_seconds,
             follow_focus: self.follow_focus,
         });

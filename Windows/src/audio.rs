@@ -11,7 +11,18 @@ use std::thread::{self, JoinHandle};
 pub struct Capture {
     _streams: Vec<Stream>,
     _mixer: Option<JoinHandle<()>>,
+    running: Arc<AtomicBool>,
     pub sample_rate: u32,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        self._streams.clear();
+        if let Some(handle) = self._mixer.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 pub fn start_capture(
@@ -37,13 +48,14 @@ fn start_one(
     tx: Sender<Vec<f32>>,
     running: Arc<AtomicBool>,
 ) -> Result<Capture, String> {
-    let (stream, sample_rate) = open_stream(kind, tx, running)?;
+    let (stream, sample_rate) = open_stream(kind, tx, running.clone())?;
     stream
         .play()
         .map_err(|e| format!("Cannot start {}: {e}", kind.label()))?;
     Ok(Capture {
         _streams: vec![stream],
         _mixer: None,
+        running,
         sample_rate,
     })
 }
@@ -62,6 +74,7 @@ fn start_both(tx: Sender<Vec<f32>>, running: Arc<AtomicBool>) -> Result<Capture,
     Ok(Capture {
         _streams: vec![mic, desk],
         _mixer: Some(mixer),
+        running,
         sample_rate: mic_rate.max(desk_rate),
     })
 }

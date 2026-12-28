@@ -26,6 +26,8 @@ pub enum EngineCmd {
     SetLanguage(String),
     DetectAny,
     NewFocus,
+    SetAutoStop(bool),
+    SetFollowFocus(bool),
     Shutdown,
 }
 
@@ -248,6 +250,15 @@ fn engine_loop(cmd_rx: Receiver<EngineCmd>, evt_tx: Sender<EngineEvt>) {
                 } else {
                     let _ = evt_tx.send(EngineEvt::Ready);
                 }
+            }
+            EngineCmd::SetAutoStop(on) => {
+                auto_stop = on;
+                if on {
+                    last_voice = Instant::now();
+                }
+            }
+            EngineCmd::SetFollowFocus(on) => {
+                follow_focus = on;
             }
             EngineCmd::NewFocus => {
                 if !listening || !follow_focus {

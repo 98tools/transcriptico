@@ -38,12 +38,16 @@ pub struct Config {
     /// Keep each finished or cancelled dictation so it can be copied or inserted later.
     #[serde(default)]
     pub save_history: bool,
-    /// Inputs for Dictate, the speak-and-write mode. Default: microphone.
+    /// Inputs used while Writing is on. Default: microphone.
     #[serde(default = "default_dictate_source")]
     pub dictate_source: AudioSource,
-    /// Inputs for Listen, the listen-and-display mode. Default: PC audio.
+    /// Inputs used while Writing is off. Default: PC audio.
     #[serde(default = "default_listen_source")]
     pub listen_source: AudioSource,
+    /// Writing types recognized text. Off listens and displays only.
+    /// The last popup choice is the default for the next shortcut open.
+    #[serde(default = "default_true")]
+    pub write: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +107,7 @@ impl Default for Config {
             save_history: false,
             dictate_source: AudioSource::Microphone,
             listen_source: AudioSource::Desktop,
+            write: true,
         }
     }
 }
