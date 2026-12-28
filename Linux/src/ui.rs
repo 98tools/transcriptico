@@ -459,11 +459,19 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
                 if pill(ui, "History", theme, false).clicked() {
                     app.send(UiCmd::History);
                 }
-                if pill(ui, if app.copied { "Copied" } else { "Copy" }, theme, false).clicked() {
+                if icon_pill(
+                    ui,
+                    if app.copied { "Copied" } else { "Copy" },
+                    theme,
+                    false,
+                    PillIcon::Copy,
+                )
+                .clicked()
+                {
                     app.copy_overlay();
                 }
                 if app.overlay.mode == OverlayMode::Listening
-                    && pill(ui, "Writing", theme, app.overlay.write).clicked()
+                    && icon_pill(ui, "Writing", theme, app.overlay.write, PillIcon::Write).clicked()
                 {
                     app.send(UiCmd::ToggleWrite);
                 }
@@ -865,6 +873,69 @@ fn paint_source_icon(ui: &egui::Ui, center: Pos2, icon: SourceIcon, color: Color
                     center + Vec2::new(4.0, 6.0),
                 ],
                 Stroke::new(1.6, color),
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PillIcon {
+    Copy,
+    Write,
+}
+
+fn icon_pill(
+    ui: &mut egui::Ui,
+    label: &str,
+    theme: Theme,
+    accent: bool,
+    icon: PillIcon,
+) -> egui::Response {
+    let (fill, text) = if accent {
+        (theme.accent, theme.accent_text)
+    } else {
+        (theme.bg_elev, theme.text)
+    };
+    let response = ui.add(
+        egui::Button::new(egui::RichText::new(format!("     {label}")).color(text)).fill(fill),
+    );
+    let icon_center = Pos2::new(response.rect.left() + 14.0, response.rect.center().y);
+    paint_pill_icon(ui, icon_center, icon, text, fill);
+    response
+}
+
+fn paint_pill_icon(ui: &egui::Ui, center: Pos2, icon: PillIcon, color: Color32, fill: Color32) {
+    let painter = ui.painter();
+    let stroke = Stroke::new(1.5, color);
+    match icon {
+        PillIcon::Copy => {
+            let back = Rect::from_center_size(center + Vec2::new(-1.6, -1.6), Vec2::new(8.0, 9.0));
+            let front = Rect::from_center_size(center + Vec2::new(1.6, 1.6), Vec2::new(8.0, 9.0));
+            painter.rect_stroke(back, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(front, 1.0, fill);
+            painter.rect_stroke(front, 1.0, stroke, egui::StrokeKind::Middle);
+        }
+        PillIcon::Write => {
+            painter.line_segment(
+                [
+                    center + Vec2::new(-4.5, 4.5),
+                    center + Vec2::new(3.5, -3.5),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    center + Vec2::new(2.2, -4.8),
+                    center + Vec2::new(4.8, -2.2),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    center + Vec2::new(-5.2, 5.2),
+                    center + Vec2::new(-2.6, 4.0),
+                ],
+                stroke,
             );
         }
     }

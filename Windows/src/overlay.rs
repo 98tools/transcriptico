@@ -719,18 +719,22 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         let buttons = action_buttons(w, h, dpi, overlay.state.mode);
         draw_icon_button(hdc, buttons.settings, "\u{E713}", theme, icon_font);
         draw_icon_button(hdc, buttons.history, "\u{E81C}", theme, icon_font);
-        draw_button(
+        draw_icon_label_button(
             hdc,
             buttons.copy,
+            "\u{E8C8}",
             if overlay.copied { "Copied" } else { "Copy" },
             theme.bg_elev,
             theme.text,
+            icon_font,
             small_font,
+            dpi,
         );
         if overlay.state.mode == OverlayMode::Listening {
-            draw_button(
+            draw_icon_label_button(
                 hdc,
                 buttons.write,
+                "\u{E70F}",
                 "Writing",
                 if overlay.state.write {
                     theme.accent
@@ -742,7 +746,9 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
                 } else {
                     theme.text
                 },
+                icon_font,
                 small_font,
+                dpi,
             );
         }
         if overlay.state.mode != OverlayMode::Setup {
@@ -1056,6 +1062,54 @@ unsafe fn draw_button(
     );
 }
 
+unsafe fn draw_icon_label_button(
+    hdc: HDC,
+    rc: RECT,
+    glyph: &str,
+    label: &str,
+    bg: u32,
+    fg: u32,
+    icon_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    text_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    dpi: f32,
+) {
+    let brush = solid_brush(bg);
+    FillRect(hdc, &rc, brush);
+    delete_obj(brush);
+    SelectObject(hdc, icon_font);
+    prep_text(hdc, fg);
+    let mut icon_rc = RECT {
+        left: rc.left + (6.0 * dpi) as i32,
+        top: rc.top,
+        right: rc.left + (24.0 * dpi) as i32,
+        bottom: rc.bottom,
+    };
+    let icon = wide(glyph);
+    DrawTextW(
+        hdc,
+        icon.as_ptr(),
+        -1,
+        &mut icon_rc,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(hdc, text_font);
+    prep_text(hdc, fg);
+    let mut text_rc = RECT {
+        left: rc.left + (24.0 * dpi) as i32,
+        top: rc.top,
+        right: rc.right - (6.0 * dpi) as i32,
+        bottom: rc.bottom,
+    };
+    let text = wide(label);
+    DrawTextW(
+        hdc,
+        text.as_ptr(),
+        -1,
+        &mut text_rc,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+}
+
 unsafe fn draw_icon_button(hdc: HDC, rc: RECT, glyph: &str, theme: Theme, font: windows_sys::Win32::Graphics::Gdi::HFONT) {
     let brush = solid_brush(theme.bg_elev);
     FillRect(hdc, &rc, brush);
@@ -1288,14 +1342,14 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         right: settings.right + (8.0 * dpi) as i32 + (32.0 * dpi) as i32,
         bottom: top + bh,
     };
-    let copy_w = (64.0 * dpi) as i32;
+    let copy_w = (88.0 * dpi) as i32;
     let copy = RECT {
         left: history.right + (8.0 * dpi) as i32,
         top,
         right: history.right + (8.0 * dpi) as i32 + copy_w,
         bottom: top + bh,
     };
-    let write_w = (76.0 * dpi) as i32;
+    let write_w = (96.0 * dpi) as i32;
     let write = RECT {
         left: copy.right + (8.0 * dpi) as i32,
         top,

@@ -225,10 +225,11 @@ Present.
 - It does not take keyboard focus, so the target text box can keep receiving typed text.
 - When the pointer is not over it, the popup is compact and shows the live transcript only. Empty live text is shown as **Listening…**, or as **Listening to PC audio…** while Writing is off and PC audio is the only input.
 - Hovering expands the popup and shows the controls: language chips, the globe button, the overflow dropdown when needed, **Writing**, **Copy**, **Cancel**, **Done**, Settings, and History.
+- **Copy** and **Writing** each show an icon next to the label.
 - **Writing** is selected when the popup types into the focused app. Clicking it turns typing on or off and saves that choice as the default for the next shortcut open.
 - The compact popup is narrower than the expanded popup. The transcript area grows with the text up to a limit, then scrolls.
 - The user can drag across the transcript to select text. Double-click selects all.
-- **Copy** copies the selection, or the whole transcript if nothing is selected. **Ctrl+C** does the same while the popup is in use. After a successful copy, the button reads **Copied**.
+- **Copy** copies the selection, or the whole transcript if nothing is selected. **Ctrl+C** does the same while the popup is in use. After a successful copy, the button reads **Copied**. The copy icon stays on the button.
 - If the transcript is taller than the popup, the mouse wheel scrolls it and a scrollbar is shown.
 - Text that contains Hebrew, Arabic, or other right-to-left characters is aligned to the right.
 - **Done** finishes dictation. **Cancel** cancels it. In an error state, the finish button reads **Close**.
