@@ -8,6 +8,14 @@
   "limits": {
     "cpu_ms": 300000
   },
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "be-main-db",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "remote": true
+    }
+  ],
   "r2_buckets": [
     {
       "binding": "MODELS",
@@ -35,7 +43,10 @@
     "SHARD_COUNT": "4",
     "MAX_SESSIONS_PER_SHARD": "4",
     "TRANSCRIPTICO_SERVER_URL": "",
-    "TRANSCRIPTICO_SERVER_PUBLIC_URL": "/ms/transcriptico-server"
+    "TRANSCRIPTICO_SERVER_PUBLIC_URL": "/ms/transcriptico-server",
+    "JWT_PUBLIC_KEY": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1j63qGmdLNpGYz3UJjtb\nxLp5CjxLIfzBdef2LC1P1U3owcJS1wMztzxKEL7WC3krDDmKBIfaJE75XSHtgMUo\nq+UeX77fSdlXmjqtzXBxptotT19RYdUyS8kCzXLT6bsNAc4RzF8xyoyC4S4IUsG5\nhD0d4P7q4lJuIR3GpTA562Te3SGM3yoNJnteX0aOTtWUSZetK+qDkTxC3niBnWpl\nl9VSZyLdICV4DaTqLgGlnRM+s9qUNrHyVPkKvFmDyA8c+XXmTDuJfwwkeWDdMLw2\nSOz5DeoRvjaJpz9DEr7aHZ49jEIsX7gnHJNpK45uHYyKR3Advm4vtakaSnuokqcL\n4QIDAQAB\n-----END PUBLIC KEY-----\n",
+    "JWT_ALGORITHM": "RS256",
+    "AUTH_DEV_BYPASS": "true"
   },
   "dev": {
     "port": 9852

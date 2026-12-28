@@ -67,7 +67,7 @@ export function FilesPage() {
       <div>
         <h1 className="m-0 text-xl font-semibold">Files</h1>
         <p className="mt-1 mb-0 text-sm text-[var(--tc-muted)]">
-          Transcribe one or more recordings. Recognition follows the Cloud, Hybrid, or Local choice. The browser decoder handles WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, WebM, and other common formats.
+          Transcribe one or more recordings. Recognition follows the Cloud, Hybrid, or Local choice. Cloud files use 5 credits per minute of audio, rounded up. Hybrid and Local file transcription stay on this device and do not use credits. The browser decoder handles WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, WebM, and other common formats.
         </p>
       </div>
 

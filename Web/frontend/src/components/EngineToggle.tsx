@@ -1,5 +1,6 @@
 import { ArrowLeftRight, Cloud, Laptop } from 'lucide-react'
 import type { EngineMode } from '../lib/app-config'
+import { engineCreditHint } from '../lib/billing'
 
 export const ENGINE_OPTIONS = [
   { engine: 'cloud', label: 'Cloud', Icon: Cloud },
@@ -8,9 +9,13 @@ export const ENGINE_OPTIONS = [
 ] as const satisfies ReadonlyArray<{ engine: EngineMode; label: string; Icon: typeof Cloud }>
 
 export function engineHint(engine: EngineMode): string {
-  if (engine === 'cloud') return 'Audio is sent to cloud recognition. Browser models are not needed.'
-  if (engine === 'hybrid') return 'Dictation starts in the cloud, then switches to this browser once models are ready.'
-  return 'Recognition stays in this browser. Audio does not leave the device.'
+  if (engine === 'cloud') {
+    return `Audio is sent to cloud recognition. ${engineCreditHint('cloud')}`
+  }
+  if (engine === 'hybrid') {
+    return `Dictation starts in the cloud, then switches to this browser once models are ready. ${engineCreditHint('hybrid')}`
+  }
+  return `Recognition stays in this browser. Audio does not leave the device. ${engineCreditHint('local')}`
 }
 
 export function EngineToggle({

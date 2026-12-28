@@ -1,9 +1,15 @@
 import { API_BASE } from '../lib/config-api'
+import { applyUserCurrentPoints } from '../lib/user-points'
+import { authHeaders } from '../lib/session'
 
 export type ServerSession = {
   token: string
+  billing_token?: string
   expires_at: string
   server_url: string
+  points_charged?: number
+  remaining_points?: number
+  billed_minutes?: number
 }
 
 export type ServerLiveEvent = {
@@ -14,6 +20,9 @@ export type ServerLiveEvent = {
   language?: string
   message?: string
   cancelled?: boolean
+  points?: number
+  remainingPoints?: number
+  minutes?: number
 }
 
 function trimSlash(value: string): string {
@@ -61,22 +70,43 @@ export async function fetchServerHealth(): Promise<{
   }
 }
 
-export async function mintServerSession(language?: string): Promise<ServerSession> {
+export async function mintServerSession(
+  language?: string,
+  options?: { kind?: 'live' | 'file'; durationSeconds?: number },
+): Promise<ServerSession> {
   const res = await fetch(`${API_BASE}/api/v1/server/session`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ language: language || 'auto' }),
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({
+      language: language || 'auto',
+      kind: options?.kind ?? 'live',
+      duration_seconds: options?.durationSeconds,
+    }),
   })
   const data = (await res.json().catch(() => ({}))) as ServerSession & { error?: string }
   if (!res.ok) throw new Error(data.error || 'Could not start a server session.')
+  if (typeof data.remaining_points === 'number') applyUserCurrentPoints(data.remaining_points)
+  return data
+}
+
+export async function tickServerBilling(billingToken: string): Promise<ServerSession> {
+  const res = await fetch(`${API_BASE}/api/v1/server/tick`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ billing_token: billingToken }),
+  })
+  const data = (await res.json().catch(() => ({}))) as ServerSession & { error?: string }
+  if (!res.ok) throw new Error(data.error || 'Could not continue cloud billing.')
+  if (typeof data.remaining_points === 'number') applyUserCurrentPoints(data.remaining_points)
   return data
 }
 
 export async function transcribeOnServer(
   file: File,
   language: string,
+  durationSeconds?: number,
 ): Promise<{ text: string; language: string }> {
-  const session = await mintServerSession(language)
+  const session = await mintServerSession(language, { kind: 'file', durationSeconds })
   const body = new FormData()
   body.append('file', file)
   body.append('language', language || 'auto')
@@ -93,13 +123,17 @@ export async function transcribeOnServer(
 export class ServerLiveSession {
   private socket: WebSocket | null = null
   private startedOk = false
+  private billingToken: string | null = null
+  private tickTimer: number | null = null
   private resolveReady: (() => void) | null = null
   private rejectReady: ((err: Error) => void) | null = null
   private endWaiters: Array<(event: ServerLiveEvent) => void> = []
   onEvent: ((event: ServerLiveEvent) => void) | null = null
 
   async start(language: string): Promise<void> {
-    const session = await mintServerSession(language)
+    const session = await mintServerSession(language, { kind: 'live' })
+    this.billingToken = session.billing_token ?? null
+    this.startTicks()
     const ready = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve
       this.rejectReady = reject
@@ -167,7 +201,43 @@ export class ServerLiveSession {
   }
 
   close() {
+    this.stopTicks()
     this.socket?.close()
     this.socket = null
+  }
+
+  private startTicks() {
+    this.stopTicks()
+    if (!this.billingToken) return
+    this.tickTimer = window.setInterval(() => {
+      void this.tick()
+    }, 60_000)
+  }
+
+  private stopTicks() {
+    if (this.tickTimer != null) {
+      window.clearInterval(this.tickTimer)
+      this.tickTimer = null
+    }
+  }
+
+  private async tick() {
+    if (!this.billingToken) return
+    try {
+      const next = await tickServerBilling(this.billingToken)
+      if (next.billing_token) this.billingToken = next.billing_token
+      this.onEvent?.({
+        type: 'billing',
+        points: next.points_charged,
+        remainingPoints: next.remaining_points,
+        minutes: next.billed_minutes,
+      })
+    } catch (err) {
+      this.onEvent?.({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Could not continue cloud billing.',
+      })
+      this.close()
+    }
   }
 }

@@ -1,4 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
+import { CREDITS_PER_MINUTE } from '../lib/billing'
+import { chargeCloudCredits, insufficientCreditsMessage } from '../lib/charge'
+import { consumePoints } from '../db/auth-points'
+import { createTranscripticoRequest } from '../db/auth-requests'
 import { modelFileForPack, packForLang } from '../lib/languages'
 import type { Bindings } from '../types'
 import { gunzip, readModelFile } from './models'
@@ -15,6 +19,11 @@ type Attachment = {
   paragraphs: boolean
   auto: boolean
   started: boolean
+  userId: string
+  kind: string
+  prepaid: number
+  billed: number
+  nextChargeAt: number
 }
 
 type LiveSession = {
@@ -82,6 +91,11 @@ export class AsrShard extends DurableObject<Bindings> {
       paragraphs: url.searchParams.get('paragraphs') !== '0',
       auto: url.searchParams.get('auto') === '1',
       started: false,
+      userId: url.searchParams.get('userId') || '',
+      kind: url.searchParams.get('kind') || 'live',
+      prepaid: Math.max(0, Number(url.searchParams.get('prepaid') || '0') || 0),
+      billed: Math.max(0, Number(url.searchParams.get('billed') || '0') || 0),
+      nextChargeAt: 0,
     } satisfies Attachment)
     server.send(JSON.stringify({ type: 'ready', pack }))
     return new Response(null, { status: 101, webSocket: client })
@@ -186,6 +200,123 @@ export class AsrShard extends DurableObject<Bindings> {
       paragraphs: true,
       auto: false,
       started: false,
+      userId: '',
+      kind: 'live',
+      prepaid: 0,
+      billed: 0,
+      nextChargeAt: 0,
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const now = Date.now()
+    let next = 0
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = this.attachment(ws)
+      if (!meta.started || !meta.userId || !meta.nextChargeAt) continue
+      if (now >= meta.nextChargeAt) {
+        const charged = await this.chargeNextMinute(ws, meta)
+        if (!charged) continue
+      }
+      const updated = this.attachment(ws)
+      if (updated.started && updated.nextChargeAt) {
+        next = next ? Math.min(next, updated.nextChargeAt) : updated.nextChargeAt
+      }
+    }
+    if (next) await this.ctx.storage.setAlarm(next)
+  }
+
+  private async scheduleAlarm(at: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm()
+    if (!current || at < current) await this.ctx.storage.setAlarm(at)
+  }
+
+  private async chargeNextMinute(ws: WebSocket, meta: Attachment): Promise<boolean> {
+    const points = CREDITS_PER_MINUTE
+    if (!this.env.AUTH_DB || !meta.userId) {
+      const nextChargeAt = Date.now() + 60_000
+      ws.serializeAttachment({ ...meta, billed: meta.billed + 1, nextChargeAt })
+      await this.scheduleAlarm(nextChargeAt)
+      return true
+    }
+    const result = await consumePoints(this.env.AUTH_DB, meta.userId, points)
+    if (!result.ok) {
+      const message =
+        result.error === 'insufficient_points'
+          ? insufficientCreditsMessage(points, result.currentPoints)
+          : 'Could not charge credits for cloud recognition.'
+      ws.send(JSON.stringify({ type: 'error', text: message }))
+      try {
+        ws.close(4002, 'insufficient credits')
+      } catch {
+        // already closing
+      }
+      this.dropSession(ws)
+      return false
+    }
+    try {
+      await createTranscripticoRequest(this.env.AUTH_DB, meta.userId, points, {
+        kind: 'live-tick',
+        backend: 'cf',
+        minutes: meta.billed + 1,
+        sessionId: meta.sessionId,
+      })
+    } catch (err) {
+      console.error('transcriptico request log failed', err)
+    }
+    const nextChargeAt = Date.now() + 60_000
+    const billed = meta.billed + 1
+    ws.serializeAttachment({ ...meta, billed, nextChargeAt })
+    ws.send(
+      JSON.stringify({
+        type: 'billing',
+        points,
+        remainingPoints: result.remainingPoints,
+        minutes: billed,
+      }),
+    )
+    await this.scheduleAlarm(nextChargeAt)
+    return true
+  }
+
+  private async startBilling(ws: WebSocket, meta: Attachment): Promise<Attachment | null> {
+    if (!meta.userId) return meta
+    const nextChargeAt = Date.now() + 60_000
+    if (meta.prepaid > 0 || meta.billed > 0) {
+      const next = { ...meta, nextChargeAt }
+      ws.serializeAttachment(next)
+      await this.scheduleAlarm(nextChargeAt)
+      return next
+    }
+    try {
+      const charged = await chargeCloudCredits(this.env, meta.userId, CREDITS_PER_MINUTE, {
+        kind: 'live',
+        backend: 'cf',
+        minutes: 1,
+        sessionId: meta.sessionId,
+      })
+      const next = { ...meta, billed: 1, nextChargeAt }
+      ws.serializeAttachment(next)
+      ws.send(
+        JSON.stringify({
+          type: 'billing',
+          points: CREDITS_PER_MINUTE,
+          remainingPoints: charged.remainingPoints,
+          minutes: 1,
+        }),
+      )
+      await this.scheduleAlarm(nextChargeAt)
+      return next
+    } catch (error) {
+      const text = error instanceof Error ? error.message : 'Could not charge credits for cloud recognition.'
+      ws.send(JSON.stringify({ type: 'error', text }))
+      try {
+        ws.close(4002, 'insufficient credits')
+      } catch {
+        // already closing
+      }
+      this.dropSession(ws)
+      return null
     }
   }
 
@@ -273,6 +404,7 @@ export class AsrShard extends DurableObject<Bindings> {
         started: true,
       }
       ws.serializeAttachment(next)
+      if (!(await this.startBilling(ws, next))) return
       ws.send(JSON.stringify({ type: 'status', text: 'Loading TinyASR on the shard…' }))
       const runtime = await this.ensureRuntime(pack, next.paragraphs)
       if (next.auto) {

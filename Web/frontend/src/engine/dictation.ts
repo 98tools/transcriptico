@@ -4,6 +4,8 @@ import { concatPcm, openMic, rms, type MicHandle } from '../lib/audio'
 import { pushHistory } from '../lib/history'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, needsSetup, packReady } from '../lib/models'
+import { getAccessToken } from '../lib/session'
+import { applyUserCurrentPoints } from '../lib/user-points'
 import { isCfSession, startCloudSession, type AnyCloudSession } from './cloud'
 import { runtime } from './runtime'
 import { fetchServerHealth, type ServerLiveEvent } from './server'
@@ -192,6 +194,7 @@ export class DictationController {
       progressLabel: '',
     })
     try {
+      if (!getAccessToken()) throw new Error('Sign in to use cloud recognition.')
       const health = await fetchServerHealth()
       if (!health.ready) throw new Error('Cloud recognition is still preparing.')
       this.setView({
@@ -238,6 +241,10 @@ export class DictationController {
     }
     if (this.view.dictating) {
       await this.finish()
+      return
+    }
+    if (usesCloud(this.config) && !getAccessToken()) {
+      this.setView({ mode: 'error', status: 'Sign in to use cloud recognition.', dictating: false })
       return
     }
     this.committed = ''
@@ -379,6 +386,10 @@ export class DictationController {
       this.stopMic()
       this.cloud?.close()
       this.cloud = null
+      return
+    }
+    if (event.type === 'billing') {
+      if (typeof event.remainingPoints === 'number') applyUserCurrentPoints(event.remainingPoints)
       return
     }
     if (event.type === 'language' && event.code) {

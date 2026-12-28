@@ -4,10 +4,11 @@ import { useAppState } from '../app/useAppState'
 import { transcribeAudioFile } from '../engine/files'
 import { appendText } from '../engine/text'
 import { AUDIO_ACCEPT } from '../lib/audio'
-import { saveConfig, type EngineMode } from '../lib/app-config'
+import { saveConfig, usesCloud, type EngineMode } from '../lib/app-config'
 import { LANGUAGES, isRtlText } from '../lib/languages'
 import { pushHistory } from '../lib/history'
 import { EngineToggle } from '../components/EngineToggle'
+import { hostLoginPath, getAccessToken } from '../lib/session'
 import { ModelsPanel } from '../components/ModelsPanel'
 import { ProgressBar } from '../components/ProgressBar'
 
@@ -147,6 +148,15 @@ export function DictatePage() {
           ))}
         </select>
       </div>
+      {usesCloud(config) && !getAccessToken() && (
+        <p className="mt-2 mb-0 text-sm text-[var(--tc-muted)]">
+          Cloud and Hybrid need a 98tools account.{' '}
+          <a href={hostLoginPath()} className="text-[var(--tc-accent)]">
+            Sign in
+          </a>
+          . Cloud uses 5 credits per minute, rounded up.
+        </p>
+      )}
 
       <section className="mt-5 rounded-2xl border border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-6 text-center shadow-sm">
         <button
