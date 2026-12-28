@@ -1,6 +1,6 @@
 import type { EngineMode } from '../lib/app-config'
 import { SAMPLE_RATE, decodeToMono16k } from '../lib/audio'
-import { getAccessToken } from '../lib/session'
+import { ensureSession } from '../lib/ensure-session'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, packReady } from '../lib/models'
 import { cloudBackend, transcribeOnCf } from './cloud'
@@ -49,7 +49,7 @@ export async function transcribeAudioFile(
   options?: { engine?: EngineMode; language?: string },
 ): Promise<{ text: string; language: string }> {
   if (options?.engine === 'cloud') {
-    if (!getAccessToken()) throw new Error('Sign in to use cloud recognition.')
+    await ensureSession()
     const language = options.language && options.language !== 'auto'
       ? options.language
       : preferred.length === 1

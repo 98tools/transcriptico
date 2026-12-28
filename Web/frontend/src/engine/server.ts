@@ -1,4 +1,5 @@
 import { API_BASE } from '../lib/config-api'
+import { ensureSession } from '../lib/ensure-session'
 import { applyUserCurrentPoints } from '../lib/user-points'
 import { authHeaders } from '../lib/session'
 
@@ -70,35 +71,49 @@ export async function fetchServerHealth(): Promise<{
   }
 }
 
-export async function mintServerSession(
-  language?: string,
-  options?: { kind?: 'live' | 'file'; durationSeconds?: number },
+async function authorizedJson(
+  path: string,
+  body: unknown,
+  fallbackError: string,
+  retried = false,
 ): Promise<ServerSession> {
-  const res = await fetch(`${API_BASE}/api/v1/server/session`, {
+  await ensureSession(retried)
+  const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({
-      language: language || 'auto',
-      kind: options?.kind ?? 'live',
-      duration_seconds: options?.durationSeconds,
-    }),
+    credentials: 'include',
+    body: JSON.stringify(body),
   })
+  if (res.status === 401 && !retried) {
+    return authorizedJson(path, body, fallbackError, true)
+  }
   const data = (await res.json().catch(() => ({}))) as ServerSession & { error?: string }
-  if (!res.ok) throw new Error(data.error || 'Could not start a server session.')
+  if (!res.ok) throw new Error(data.error || fallbackError)
   if (typeof data.remaining_points === 'number') applyUserCurrentPoints(data.remaining_points)
   return data
 }
 
+export async function mintServerSession(
+  language?: string,
+  options?: { kind?: 'live' | 'file'; durationSeconds?: number },
+): Promise<ServerSession> {
+  return authorizedJson(
+    '/api/v1/server/session',
+    {
+      language: language || 'auto',
+      kind: options?.kind ?? 'live',
+      duration_seconds: options?.durationSeconds,
+    },
+    'Could not start a server session.',
+  )
+}
+
 export async function tickServerBilling(billingToken: string): Promise<ServerSession> {
-  const res = await fetch(`${API_BASE}/api/v1/server/tick`, {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ billing_token: billingToken }),
-  })
-  const data = (await res.json().catch(() => ({}))) as ServerSession & { error?: string }
-  if (!res.ok) throw new Error(data.error || 'Could not continue cloud billing.')
-  if (typeof data.remaining_points === 'number') applyUserCurrentPoints(data.remaining_points)
-  return data
+  return authorizedJson(
+    '/api/v1/server/tick',
+    { billing_token: billingToken },
+    'Could not continue cloud billing.',
+  )
 }
 
 export async function transcribeOnServer(

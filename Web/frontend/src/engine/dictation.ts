@@ -4,7 +4,7 @@ import { concatPcm, openMic, rms, type MicHandle } from '../lib/audio'
 import { pushHistory } from '../lib/history'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, needsSetup, packReady } from '../lib/models'
-import { getAccessToken } from '../lib/session'
+import { ensureSession } from '../lib/ensure-session'
 import { applyUserCurrentPoints } from '../lib/user-points'
 import { isCfSession, startCloudSession, type AnyCloudSession } from './cloud'
 import { runtime } from './runtime'
@@ -194,7 +194,6 @@ export class DictationController {
       progressLabel: '',
     })
     try {
-      if (!getAccessToken()) throw new Error('Sign in to use cloud recognition.')
       const health = await fetchServerHealth()
       if (!health.ready) throw new Error('Cloud recognition is still preparing.')
       this.setView({
@@ -243,9 +242,17 @@ export class DictationController {
       await this.finish()
       return
     }
-    if (usesCloud(this.config) && !getAccessToken()) {
-      this.setView({ mode: 'error', status: 'Sign in to use cloud recognition.', dictating: false })
-      return
+    if (usesCloud(this.config)) {
+      try {
+        await ensureSession()
+      } catch (err) {
+        this.setView({
+          mode: 'error',
+          status: err instanceof Error ? err.message : 'Could not start a guest session.',
+          dictating: false,
+        })
+        return
+      }
     }
     this.committed = ''
     this.partial = ''
