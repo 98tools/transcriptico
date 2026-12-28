@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG: Config = {
   auto_stop: true,
   silence_seconds: 3,
   save_history: false,
-  engine: 'local',
+  engine: 'cloud',
 }
 
 export function normalizeConfig(input: Partial<Config> | null | undefined): Config {
@@ -38,7 +38,7 @@ export function normalizeConfig(input: Partial<Config> | null | undefined): Conf
   cfg.language = cfg.preferred_languages.length === 1 ? cfg.preferred_languages[0] : 'auto'
   cfg.auto_stop = cfg.auto_stop !== false
   cfg.save_history = !!cfg.save_history
-  cfg.engine = cfg.engine === 'cloud' || cfg.engine === 'hybrid' ? cfg.engine : 'local'
+  cfg.engine = cfg.engine === 'local' || cfg.engine === 'hybrid' ? cfg.engine : 'cloud'
   return cfg
 }
 

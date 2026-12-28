@@ -1,5 +1,6 @@
 import type { EngineMode } from '../lib/app-config'
-import { decodeToMono16k } from '../lib/audio'
+import { SAMPLE_RATE, decodeToMono16k } from '../lib/audio'
+import { ensureSession } from '../lib/ensure-session'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, packReady } from '../lib/models'
 import { cloudBackend, transcribeOnCf } from './cloud'
@@ -20,8 +21,10 @@ async function transcribeOnCloud(
 ): Promise<{ text: string; language: string }> {
   const backend = await cloudBackend()
   if (backend === 'server') {
+    onProgress({ status: `Decoding ${file.name}…`, progress: null })
+    const pcm = await decodeToMono16k(await file.arrayBuffer())
     onProgress({ status: `Sending ${file.name} to the server…`, progress: null })
-    const result = await transcribeOnServer(file, language)
+    const result = await transcribeOnServer(file, language, pcm.length / SAMPLE_RATE)
     return {
       text: result.text.trim(),
       language: languageName(result.language || language),
@@ -46,6 +49,7 @@ export async function transcribeAudioFile(
   options?: { engine?: EngineMode; language?: string },
 ): Promise<{ text: string; language: string }> {
   if (options?.engine === 'cloud') {
+    await ensureSession()
     const language = options.language && options.language !== 'auto'
       ? options.language
       : preferred.length === 1

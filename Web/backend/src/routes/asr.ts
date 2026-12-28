@@ -1,7 +1,10 @@
 import { Hono } from 'hono'
 import { signToken, ticketSecret, verifyToken } from '../asr/auth'
+import { CREDITS_PER_MINUTE } from '../lib/billing'
+import { requireCloudBalance } from '../lib/charge'
 import { parseAllowedOrigins, resolveCorsOrigin } from '../config/cors'
 import { packForLang } from '../lib/languages'
+import { authenticateBearer } from '../middleware/jwt'
 import { HttpError } from '../middleware/error'
 import type { Bindings } from '../types'
 
@@ -22,11 +25,22 @@ function originAllowed(env: Bindings, origin: string | undefined): boolean {
 export const asrRoutes = new Hono<{ Bindings: Bindings }>()
 
 asrRoutes.post('/ticket', async (c) => {
-  const ticket = await signToken(ticketSecret(c.env), TICKET_TTL, { role: 'ws' })
+  const auth = await authenticateBearer(c, true)
+  if (!auth) throw new HttpError(401, 'Sign in to use cloud recognition.')
+  await requireCloudBalance(c.env, auth.userId)
+  const ticket = await signToken(ticketSecret(c.env), TICKET_TTL, {
+    role: 'ws',
+    userId: auth.userId,
+    kind: 'live',
+    prepaid: 0,
+    billed: 0,
+    iat: Math.floor(Date.now() / 1000),
+  })
   return c.json({
     ticket,
     expiresIn: TICKET_TTL,
     backend: 'cf',
+    credits_per_minute: CREDITS_PER_MINUTE,
   })
 })
 
@@ -51,6 +65,10 @@ asrRoutes.get('/ws', async (c) => {
   const incoming = new URL(c.req.url)
   incoming.searchParams.set('origin', incoming.origin)
   incoming.searchParams.set('pack', pack)
+  incoming.searchParams.set('userId', String(payload.userId || ''))
+  incoming.searchParams.set('prepaid', String(payload.prepaid || 0))
+  incoming.searchParams.set('billed', String(payload.billed || 0))
+  incoming.searchParams.set('kind', String(payload.kind || 'live'))
 
   for (let slot = 0; slot < shardCount; slot++) {
     const id = shard.idFromName(`${pack}:${slot}`)

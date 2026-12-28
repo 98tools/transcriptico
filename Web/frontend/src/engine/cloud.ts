@@ -1,5 +1,7 @@
+import { SAMPLE_RATE } from '../lib/audio'
 import { API_BASE } from '../lib/config-api'
 import { packForLang } from '../lib/languages'
+import { applyUserCurrentPoints } from '../lib/user-points'
 import {
   mintServerSession,
   ServerLiveSession,
@@ -21,6 +23,9 @@ export type CfLiveEvent = {
   text?: string
   code?: string
   ev?: SessionEvent[]
+  points?: number
+  remainingPoints?: number
+  minutes?: number
 }
 
 export type CloudStartOptions = {
@@ -29,6 +34,8 @@ export type CloudStartOptions = {
   auto?: boolean
   beam?: number
   paragraphs?: boolean
+  kind?: 'live' | 'file'
+  durationSeconds?: number
 }
 
 function wsOrigin(): string {
@@ -90,7 +97,10 @@ export class CfLiveSession {
   onAsrEvents: ((events: SessionEvent[]) => void) | null = null
 
   async start(options: CloudStartOptions): Promise<void> {
-    const session = await mintServerSession(options.language)
+    const session = await mintServerSession(options.language, {
+      kind: options.kind ?? 'live',
+      durationSeconds: options.durationSeconds,
+    })
     const ready = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve
       this.rejectReady = reject
@@ -121,6 +131,15 @@ export class CfLiveSession {
       if (typeof event.data !== 'string') return
       const msg = JSON.parse(event.data) as CfLiveEvent
       if (msg.type === 'ready') return
+      if (msg.type === 'billing') {
+        if (typeof msg.remainingPoints === 'number') applyUserCurrentPoints(msg.remainingPoints)
+        this.onEvent?.({
+          type: 'billing',
+          points: msg.points,
+          remainingPoints: msg.remainingPoints,
+          minutes: msg.minutes,
+        })
+      }
       if (msg.type === 'language' && msg.code) {
         this.onEvent?.({ type: 'language', code: msg.code })
       }
@@ -239,6 +258,8 @@ export async function transcribeOnCf(
     language: language === 'auto' ? 'en' : language,
     languages,
     auto: language === 'auto' || languages.length !== 1,
+    kind: 'file',
+    durationSeconds: pcm.length / SAMPLE_RATE,
   })
   const packet = 16000
   for (let i = 0; i < pcm.length; i += packet) {

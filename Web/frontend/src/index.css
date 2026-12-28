@@ -15,15 +15,35 @@
   height: 100%;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light dark;
-  background: #f6f6f4;
-  color: #1c1c1a;
+  --tc-bg: #f4f7fb;
+  --tc-surface: #ffffff;
+  --tc-surface-2: #eef3f9;
+  --tc-text: #1a1c1e;
+  --tc-muted: #5b6573;
+  --tc-accent: #1565c0;
+  --tc-accent-soft: #d6e8ff;
+  --tc-border: #d5dce6;
+  --tc-danger: #c62828;
+  --tc-ok: #1b6b3a;
+  background: var(--tc-bg);
+  color: var(--tc-text);
 }
 
 @media (prefers-color-scheme: dark) {
   .transcriptico-app,
   [data-transcriptico-mf-root] {
-    background: #151514;
-    color: #ececea;
+    --tc-bg: #0e141f;
+    --tc-surface: #171e2b;
+    --tc-surface-2: #232c3b;
+    --tc-text: #e6eaf2;
+    --tc-muted: #b4bccb;
+    --tc-accent: #8ecaff;
+    --tc-accent-soft: #1b4f7a;
+    --tc-border: #3d4656;
+    --tc-danger: #ff8a80;
+    --tc-ok: #8fd4a8;
+    background: var(--tc-bg);
+    color: var(--tc-text);
   }
 }
 
@@ -36,4 +56,37 @@ body,
 
 body {
   min-height: 100dvh;
+}
+
+.transcriptico-app button:focus-visible,
+.transcriptico-app a:focus-visible,
+.transcriptico-app select:focus-visible,
+.transcriptico-app input:focus-visible,
+.transcriptico-app textarea:focus-visible {
+  outline: 2px solid var(--tc-accent);
+  outline-offset: 2px;
+}
+
+@keyframes tc-listen {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--tc-danger) 40%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 14px transparent;
+  }
+}
+
+.tc-listening {
+  animation: tc-listen 1.5s ease-out infinite;
+}
+
+@keyframes tc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tc-spin {
+  animation: tc-spin 0.7s linear infinite;
 }

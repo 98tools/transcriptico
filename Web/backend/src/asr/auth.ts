@@ -32,7 +32,7 @@ export function ticketSecret(env: { TRANSCRIPTICO_CF_SECRET?: string }): string 
 export async function signToken(
   secret: string,
   ttlSeconds: number,
-  extra: Record<string, string> = {},
+  extra: Record<string, string | number> = {},
 ): Promise<string> {
   const payload = {
     ...extra,

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Search } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
-import { preferredLabel, saveConfig } from '../lib/app-config'
+import { normalizeConfig, preferredLabel, saveConfig, type EngineMode } from '../lib/app-config'
 import { LANGUAGES, packsForLangs } from '../lib/languages'
 import { downloadPacks, packReady, storedPacks } from '../lib/models'
+import { EngineToggle, engineHint } from '../components/EngineToggle'
 
 export function SettingsPage() {
   const { config, setConfig, controller } = useAppState()
@@ -65,7 +67,7 @@ export function SettingsPage() {
       setStatus('Choose at least one language.')
       return
     }
-    const next = await saveConfig({
+    const next = normalizeConfig({
       ...config,
       preferred_languages: codes,
       auto_stop: nextAuto,
@@ -74,6 +76,7 @@ export function SettingsPage() {
       engine: nextEngine,
     })
     setConfig(next)
+    void saveConfig(next)
     if (next.engine === 'cloud') {
       setStatus('Using cloud recognition. Browser models are not needed.')
       await controller?.boot()
@@ -102,9 +105,14 @@ export function SettingsPage() {
     }
   }
 
+  function chooseEngine(mode: EngineMode) {
+    setEngine(mode)
+    void save(checked, autoStop, silence, saveHistoryFlag, mode)
+  }
+
   function row(lang: (typeof LANGUAGES)[number]) {
     return (
-      <label key={lang.code} className="flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-800">
+      <label key={lang.code} className="flex items-center gap-3 rounded-xl px-3 py-2 hover:bg-[var(--tc-surface-2)]">
         <input
           type="checkbox"
           checked={!!checked[lang.code]}
@@ -112,14 +120,14 @@ export function SettingsPage() {
             const next = { ...checked, [lang.code]: event.target.checked }
             setChecked(next)
           }}
-          className="h-4 w-4 accent-[#2b8ec4]"
+          className="h-4 w-4 accent-[var(--tc-accent)]"
         />
         <span className="min-w-0 flex-1">
           <span className="block">{lang.name}</span>
-          <span className="text-xs text-zinc-400">{lang.code}</span>
+          <span className="text-xs text-[var(--tc-muted)]">{lang.code}</span>
         </span>
         {engine !== 'cloud' && (
-          <span className={`text-xs ${readyMap[lang.pack] ? 'text-[#1d6f9c]' : 'text-zinc-500'}`}>
+          <span className={`text-xs ${readyMap[lang.pack] ? 'text-[var(--tc-ok)]' : 'text-[var(--tc-muted)]'}`}>
             {readyMap[lang.pack] ? 'On device' : 'Not downloaded'}
           </span>
         )}
@@ -128,60 +136,44 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="grid gap-5">
-      <p className="text-sm text-zinc-500">
-        Choose whether recognition runs in this browser, on the cloud, or hybrid (cloud until local models are ready).
-      </p>
-
-      <section className="grid gap-2">
-        <p className="font-medium">Recognition</p>
-        <div className="inline-flex overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700">
-          {(['local', 'hybrid', 'cloud'] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => {
-                setEngine(mode)
-                void save(checked, autoStop, silence, saveHistoryFlag, mode)
-              }}
-              className={`px-4 py-2 text-sm ${
-                engine === mode ? 'bg-[#2b8ec4] text-white' : 'bg-white dark:bg-zinc-950'
-              }`}
-            >
-              {mode === 'local' ? 'Local' : mode === 'hybrid' ? 'Hybrid' : 'Cloud'}
-            </button>
-          ))}
-        </div>
-        <p className="text-sm text-zinc-500">
-          {engine === 'cloud'
-            ? 'Audio is sent to cloud recognition. Browser models are not downloaded.'
-            : engine === 'hybrid'
-              ? 'Dictation starts in the cloud while this browser downloads models, then switches to on-device recognition.'
-              : 'Recognition stays in this browser. Only the selected language packs are downloaded.'}
+    <div className="grid gap-4">
+      <div>
+        <h1 className="m-0 text-xl font-semibold">Settings</h1>
+        <p className="mt-1 mb-0 text-sm text-[var(--tc-muted)]">
+          Choose whether recognition runs in this browser, in the cloud, or hybrid.
         </p>
+      </div>
+
+      <section className="grid gap-3 rounded-2xl border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
+        <p className="m-0 font-medium">Recognition</p>
+        <EngineToggle value={engine} onChange={chooseEngine} />
+        <p className="m-0 text-sm text-[var(--tc-muted)]">{engineHint(engine)}</p>
       </section>
 
-      <section>
+      <section className="rounded-2xl border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="font-medium">Languages</p>
-          <p className="text-sm text-zinc-500">
+          <p className="m-0 font-medium">Languages</p>
+          <p className="m-0 text-sm text-[var(--tc-muted)]">
             {selectedCodes.length} selected · {selectedPacks.length} pack{selectedPacks.length === 1 ? '' : 's'}
           </p>
         </div>
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search languages"
-          className="mb-3 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm outline-none focus:border-[#40A8E4] dark:border-zinc-700 dark:bg-zinc-950"
-        />
-        <div className="max-h-72 overflow-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
+        <label className="relative mb-3 block">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[var(--tc-muted)]" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search languages"
+            className="w-full rounded-xl border border-[var(--tc-border)] bg-[var(--tc-bg)] py-2 pr-3 pl-9 text-sm outline-none"
+          />
+        </label>
+        <div className="max-h-72 overflow-auto rounded-xl border border-[var(--tc-border)]">
           {visible.selected.map(row)}
-          {visible.selected.length > 0 && visible.rest.length > 0 && <div className="border-t border-zinc-200 dark:border-zinc-800" />}
+          {visible.selected.length > 0 && visible.rest.length > 0 && <div className="border-t border-[var(--tc-border)]" />}
           {visible.rest.map(row)}
         </div>
       </section>
 
-      <section className="grid gap-4">
+      <section className="grid gap-4 rounded-2xl border border-[var(--tc-border)] bg-[var(--tc-surface)] p-4">
         <label className="flex items-center justify-between gap-3">
           <span>Stop automatically after silence</span>
           <input
@@ -191,7 +183,7 @@ export function SettingsPage() {
               setAutoStop(event.target.checked)
               void save(checked, event.target.checked, silence, saveHistoryFlag)
             }}
-            className="h-4 w-4 accent-[#2b8ec4]"
+            className="h-4 w-4 accent-[var(--tc-accent)]"
           />
         </label>
         <label className="grid gap-1 text-sm">
@@ -216,25 +208,25 @@ export function SettingsPage() {
               setSaveHistoryFlag(event.target.checked)
               void save(checked, autoStop, silence, event.target.checked)
             }}
-            className="h-4 w-4 accent-[#2b8ec4]"
+            className="h-4 w-4 accent-[var(--tc-accent)]"
           />
         </label>
       </section>
 
       {engine !== 'cloud' && (
-        <p className="text-sm text-zinc-500">Stored packs: {stored.length ? stored.join(', ') : 'none yet'}.</p>
+        <p className="m-0 text-sm text-[var(--tc-muted)]">Stored packs: {stored.length ? stored.join(', ') : 'none yet'}.</p>
       )}
 
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          className="rounded-xl bg-[#2b8ec4] px-4 py-2 text-sm font-semibold text-white"
+          className="rounded-xl bg-[var(--tc-accent)] px-4 py-2 text-sm font-semibold text-white dark:text-[#003258]"
           onClick={() => void save()}
         >
           Save languages
         </button>
       </div>
-      <p className="text-sm text-zinc-500">{status}</p>
+      <p className="m-0 text-sm text-[var(--tc-muted)]">{status}</p>
     </div>
   )
 }
