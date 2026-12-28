@@ -361,7 +361,7 @@ pub fn display_text(state: &OverlayState) -> String {
 
 fn overlay_size(app: &App) -> Vec2 {
     let expanded = app.hover || app.overlay.lang_menu_open || app.selecting;
-    let width = if expanded { 560.0 } else { 440.0 };
+    let width = if expanded { 580.0 } else { 440.0 };
     let lines = display_text(&app.overlay).chars().filter(|c| *c == '\n').count() + 1;
     let text_h = if expanded {
         (lines as f32 * 22.0).clamp(44.0, 132.0)
@@ -896,11 +896,29 @@ fn icon_pill(
     } else {
         (theme.bg_elev, theme.text)
     };
+    let font = FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), text);
+    let icon_w = 14.0;
+    let gap = 8.0;
+    let pad_x = 12.0;
+    let width = pad_x * 2.0 + icon_w + gap + galley.size().x;
     let response = ui.add(
-        egui::Button::new(egui::RichText::new(format!("     {label}")).color(text)).fill(fill),
+        egui::Button::new("")
+            .fill(fill)
+            .min_size(Vec2::new(width, 24.0)),
     );
-    let icon_center = Pos2::new(response.rect.left() + 14.0, response.rect.center().y);
+    let total = icon_w + gap + galley.size().x;
+    let start = response.rect.center().x - total / 2.0;
+    let icon_center = Pos2::new(start + icon_w / 2.0, response.rect.center().y);
     paint_pill_icon(ui, icon_center, icon, text, fill);
+    ui.painter().galley(
+        Pos2::new(
+            start + icon_w + gap,
+            response.rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        text,
+    );
     response
 }
 

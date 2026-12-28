@@ -210,7 +210,7 @@ impl Overlay {
     fn layout(&mut self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0;
         let expanded = self.expanded();
-        let w = ((if expanded { 560.0 } else { 440.0 }) * dpi) as i32;
+        let w = ((if expanded { 580.0 } else { 440.0 }) * dpi) as i32;
         let text_h = self.measure_text_height(w, dpi, expanded);
         let mut h = (16.0 * dpi) as i32 + text_h + (16.0 * dpi) as i32;
         if self.state.progress.is_some() {
@@ -1077,11 +1077,18 @@ unsafe fn draw_icon_label_button(
     FillRect(hdc, &rc, brush);
     delete_obj(brush);
     SelectObject(hdc, icon_font);
+    let icon_w = text_width(hdc, glyph).max((14.0 * dpi) as i32);
+    SelectObject(hdc, text_font);
+    let label_w = text_width(hdc, label);
+    let gap = (8.0 * dpi) as i32;
+    let total = icon_w + gap + label_w;
+    let start = rc.left + ((rc.right - rc.left) - total).max(0) / 2;
+    SelectObject(hdc, icon_font);
     prep_text(hdc, fg);
     let mut icon_rc = RECT {
-        left: rc.left + (6.0 * dpi) as i32,
+        left: start,
         top: rc.top,
-        right: rc.left + (24.0 * dpi) as i32,
+        right: start + icon_w,
         bottom: rc.bottom,
     };
     let icon = wide(glyph);
@@ -1095,9 +1102,9 @@ unsafe fn draw_icon_label_button(
     SelectObject(hdc, text_font);
     prep_text(hdc, fg);
     let mut text_rc = RECT {
-        left: rc.left + (24.0 * dpi) as i32,
+        left: start + icon_w + gap,
         top: rc.top,
-        right: rc.right - (6.0 * dpi) as i32,
+        right: rc.right,
         bottom: rc.bottom,
     };
     let text = wide(label);
@@ -1342,14 +1349,14 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         right: settings.right + (8.0 * dpi) as i32 + (32.0 * dpi) as i32,
         bottom: top + bh,
     };
-    let copy_w = (88.0 * dpi) as i32;
+    let copy_w = (96.0 * dpi) as i32;
     let copy = RECT {
         left: history.right + (8.0 * dpi) as i32,
         top,
         right: history.right + (8.0 * dpi) as i32 + copy_w,
         bottom: top + bh,
     };
-    let write_w = (96.0 * dpi) as i32;
+    let write_w = (108.0 * dpi) as i32;
     let write = RECT {
         left: copy.right + (8.0 * dpi) as i32,
         top,
