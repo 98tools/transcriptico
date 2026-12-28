@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ArrowLeftRight, Cloud, Laptop } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
-import { preferredLabel, saveConfig } from '../lib/app-config'
+import { preferredLabel, saveConfig, type EngineMode } from '../lib/app-config'
 import { LANGUAGES, packsForLangs } from '../lib/languages'
 import { downloadPacks, packReady, storedPacks } from '../lib/models'
+
+const ENGINE_OPTIONS = [
+  { engine: 'cloud', label: 'Cloud', Icon: Cloud },
+  { engine: 'hybrid', label: 'Hybrid', Icon: ArrowLeftRight },
+  { engine: 'local', label: 'Local', Icon: Laptop },
+] as const satisfies ReadonlyArray<{ engine: EngineMode; label: string; Icon: typeof Cloud }>
 
 export function SettingsPage() {
   const { config, setConfig, controller } = useAppState()
@@ -136,7 +143,7 @@ export function SettingsPage() {
       <section className="grid gap-2">
         <p className="font-medium">Recognition</p>
         <div className="inline-flex overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700">
-          {(['local', 'hybrid', 'cloud'] as const).map((mode) => (
+          {ENGINE_OPTIONS.map(({ engine: mode, label, Icon }) => (
             <button
               key={mode}
               type="button"
@@ -144,11 +151,12 @@ export function SettingsPage() {
                 setEngine(mode)
                 void save(checked, autoStop, silence, saveHistoryFlag, mode)
               }}
-              className={`px-4 py-2 text-sm ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm ${
                 engine === mode ? 'bg-[#2b8ec4] text-white' : 'bg-white dark:bg-zinc-950'
               }`}
             >
-              {mode === 'local' ? 'Local' : mode === 'hybrid' ? 'Hybrid' : 'Cloud'}
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {label}
             </button>
           ))}
         </div>

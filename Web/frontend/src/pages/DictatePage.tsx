@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeftRight, Cloud, Laptop } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
 import { transcribeAudioFile } from '../engine/files'
 import { appendText } from '../engine/text'
 import { AUDIO_ACCEPT } from '../lib/audio'
-import { saveConfig } from '../lib/app-config'
+import { saveConfig, type EngineMode } from '../lib/app-config'
 import { LANGUAGES, isRtlText } from '../lib/languages'
 import { pushHistory } from '../lib/history'
 import { ModelsPanel } from '../components/ModelsPanel'
 import { ProgressBar } from '../components/ProgressBar'
+
+const ENGINE_OPTIONS = [
+  { engine: 'cloud', label: 'Cloud', Icon: Cloud },
+  { engine: 'hybrid', label: 'Hybrid', Icon: ArrowLeftRight },
+  { engine: 'local', label: 'Local', Icon: Laptop },
+] as const satisfies ReadonlyArray<{ engine: EngineMode; label: string; Icon: typeof Cloud }>
 
 export function DictatePage() {
   const { view, field, setField, controller, config, setConfig, refreshHistory, bootError } = useAppState()
@@ -35,7 +42,7 @@ export function DictatePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [controller, dictating])
 
-  async function chooseEngine(engine: 'local' | 'cloud' | 'hybrid') {
+  async function chooseEngine(engine: EngineMode) {
     if (engine === config.engine) return
     const next = await saveConfig({ ...config, engine })
     setConfig(next)
@@ -115,19 +122,20 @@ export function DictatePage() {
     >
       <div className="mt-[18px] mb-3 flex flex-wrap items-center gap-2.5">
         <div className="inline-flex overflow-hidden rounded-lg border border-[#e4e3df] dark:border-[#2e2e2b]">
-          {(['local', 'hybrid', 'cloud'] as const).map((engine) => (
+          {ENGINE_OPTIONS.map(({ engine, label, Icon }) => (
             <button
               key={engine}
               type="button"
               disabled={dictating || busy}
               onClick={() => void chooseEngine(engine)}
-              className={`px-3 py-[7px] text-[15px] disabled:opacity-50 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-[7px] text-[15px] disabled:opacity-50 ${
                 config.engine === engine
                   ? 'bg-[#2f6fde] text-white'
                   : 'bg-white text-[#1c1c1a] dark:bg-[#1e1e1c] dark:text-[#ececea]'
               }`}
             >
-              {engine === 'local' ? 'Local' : engine === 'hybrid' ? 'Hybrid' : 'Cloud'}
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              {label}
             </button>
           ))}
         </div>
