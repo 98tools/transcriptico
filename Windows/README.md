@@ -13,7 +13,7 @@ Recognition and language detection run **on-device** with:
 1. Start `transcriptico.exe`. It lives in the system tray.
 2. Click into any text field (Notepad, browser, Word, chat, …).
 3. Press **Ctrl+Shift+Space**.
-4. Speak. The popup sits above the taskbar and shows the live text. Finished sentences are typed into the app.
+4. Speak. The popup sits above the taskbar and shows the live text. Finished sentences are typed into the app. Drag the popup by its edge if you need it somewhere else.
 5. Hover the popup to show language buttons, **Writing**, **Copy**, **Done**, **Cancel**, **Settings**, and **History**. Drag across the text to select it, then click **Copy** or press **Ctrl+C**. If the text is taller than the popup, scroll with the mouse wheel.
 6. If the detected language is wrong, hover the popup and click the right language. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button detects any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
 7. Pause, hover and click **Done**, or press the hotkey again to finish. **Esc** cancels.

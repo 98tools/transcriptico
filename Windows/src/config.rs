@@ -48,6 +48,11 @@ pub struct Config {
     /// The last popup choice is the default for the next shortcut open.
     #[serde(default = "default_true")]
     pub write: bool,
+    /// Last dragged popup position. Missing means the default bottom-center place.
+    #[serde(default)]
+    pub popup_x: Option<i32>,
+    #[serde(default)]
+    pub popup_y: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +113,8 @@ impl Default for Config {
             dictate_source: AudioSource::Microphone,
             listen_source: AudioSource::Desktop,
             write: true,
+            popup_x: None,
+            popup_y: None,
         }
     }
 }

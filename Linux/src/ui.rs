@@ -247,9 +247,20 @@ impl eframe::App for TranscripticoApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(200.0, 48.0)));
             let size = overlay_size(&self.app);
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-            if let Some(pos) = overlay_pos(ctx, size) {
+            if self.app.overlay_placed {
+                if !self.app.overlay_place_applied {
+                    if let (Some(x), Some(y)) = (self.app.config.popup_x, self.app.config.popup_y) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(
+                            x as f32, y as f32,
+                        )));
+                    }
+                    self.app.overlay_place_applied = true;
+                }
+            } else if let Some(pos) = overlay_pos(ctx, size) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
             }
+        } else {
+            self.app.overlay_place_applied = false;
         }
     }
 
@@ -411,6 +422,25 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
         .corner_radius(12.0)
         .inner_margin(16.0);
     ui.set_min_size(ui.available_size());
+    let move_response = ui.interact(
+        ui.max_rect(),
+        ui.id().with("overlay-move"),
+        Sense::drag(),
+    );
+    if move_response.drag_started() {
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        app.overlay_placed = true;
+        app.overlay_place_applied = true;
+    }
+    if move_response.drag_stopped() {
+        if let Some(rect) = ui.ctx().input(|i| i.viewport().outer_rect) {
+            app.config.popup_x = Some(rect.min.x.round() as i32);
+            app.config.popup_y = Some(rect.min.y.round() as i32);
+            app.config.save();
+            app.overlay_placed = true;
+        }
+    }
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         let body = display_text(&app.overlay);

@@ -74,6 +74,10 @@ pub struct Overlay {
     selecting: bool,
     copied: bool,
     copy_latch: bool,
+    place: Option<(i32, i32)>,
+    moving: bool,
+    move_dx: i32,
+    move_dy: i32,
 }
 
 impl Overlay {
@@ -141,6 +145,16 @@ impl Overlay {
             selecting: false,
             copied: false,
             copy_latch: false,
+            place: {
+                let cfg = crate::config::Config::load();
+                match (cfg.popup_x, cfg.popup_y) {
+                    (Some(x), Some(y)) => Some((x, y)),
+                    _ => None,
+                }
+            },
+            moving: false,
+            move_dx: 0,
+            move_dy: 0,
         }
     }
 
@@ -231,8 +245,19 @@ impl Overlay {
             }
         }
         let area = work_area();
-        let x = area.left + ((area.right - area.left) - w) / 2;
-        let y = area.bottom - h - (18.0 * dpi) as i32;
+        let (mut x, mut y) = if let Some((px, py)) = self.place {
+            (px, py)
+        } else {
+            (
+                area.left + ((area.right - area.left) - w) / 2,
+                area.bottom - h - (18.0 * dpi) as i32,
+            )
+        };
+        x = x.clamp(area.left, (area.right - w).max(area.left));
+        y = y.clamp(area.top, (area.bottom - h).max(area.top));
+        if self.place.is_some() {
+            self.place = Some((x, y));
+        }
         unsafe {
             SetWindowPos(
                 self.hwnd,
@@ -336,6 +361,13 @@ unsafe extern "system" fn overlay_proc(
                     overlay.hover = true;
                     overlay.layout();
                 }
+                if overlay.moving {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    overlay.place = Some((pt.x - overlay.move_dx, pt.y - overlay.move_dy));
+                    overlay.layout();
+                    return 0;
+                }
                 if overlay.selecting {
                     let x = loword(lparam as u32);
                     let y = hiword(lparam as u32);
@@ -348,7 +380,7 @@ unsafe extern "system" fn overlay_proc(
         WM_MOUSELEAVE => {
             if let Some(overlay) = overlay_mut(hwnd) {
                 overlay.tracking = false;
-                if overlay.selecting || overlay.state.lang_menu_open {
+                if overlay.selecting || overlay.moving || overlay.state.lang_menu_open {
                     return 0;
                 }
                 let mut pt = POINT { x: 0, y: 0 };
@@ -373,7 +405,10 @@ unsafe extern "system" fn overlay_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             if let Some(overlay) = overlay_mut(hwnd) {
-                if text_rect(overlay, hwnd).contains(x, y) && !hits_control(overlay, hwnd, x, y) {
+                if hits_control(overlay, hwnd, x, y) {
+                    return 0;
+                }
+                if text_rect(overlay, hwnd).contains(x, y) {
                     let index = hit_char(overlay, hwnd, x, y);
                     overlay.sel_anchor = Some(index);
                     overlay.sel_caret = Some(index);
@@ -381,6 +416,21 @@ unsafe extern "system" fn overlay_proc(
                     overlay.copied = false;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    let mut rc = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    GetCursorPos(&mut pt);
+                    GetWindowRect(hwnd, &mut rc);
+                    overlay.moving = true;
+                    overlay.move_dx = pt.x - rc.left;
+                    overlay.move_dy = pt.y - rc.top;
+                    overlay.place = Some((rc.left, rc.top));
+                    SetCapture(hwnd);
                 }
             }
             0
@@ -399,6 +449,20 @@ unsafe extern "system" fn overlay_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             if let Some(overlay) = overlay_mut(hwnd) {
+                if overlay.moving {
+                    overlay.moving = false;
+                    ReleaseCapture();
+                    if let Some((px, py)) = overlay.place {
+                        let target = crate::APP_HWND.load(std::sync::atomic::Ordering::SeqCst) as HWND;
+                        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            target,
+                            crate::WM_OVERLAY_MOVED,
+                            px as usize,
+                            py as isize,
+                        );
+                    }
+                    return 0;
+                }
                 if overlay.selecting {
                     overlay.selecting = false;
                     ReleaseCapture();

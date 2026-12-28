@@ -222,6 +222,7 @@ When a language correction replaces text, the app deletes the characters it inse
 Present.
 
 - The popup sits above the taskbar, centered in the work area, and stays above other windows.
+- The user can drag the popup by its padding to another place. Dragging the transcript still selects text. The last dragged place is kept for the next time the popup opens. If it was never moved, it stays in the default bottom-center place.
 - It does not take keyboard focus, so the target text box can keep receiving typed text.
 - When the pointer is not over it, the popup is compact and shows the live transcript only. Empty live text is shown as **Listening…**, or as **Listening to PC audio…** while Writing is off and PC audio is the only input.
 - Hovering expands the popup and shows the controls: language chips, the globe button, the overflow dropdown when needed, **Writing**, **Copy**, **Cancel**, **Done**, Settings, and History.

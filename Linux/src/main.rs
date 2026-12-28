@@ -63,6 +63,8 @@ pub struct App {
     pub sel_anchor: Option<usize>,
     pub sel_caret: Option<usize>,
     pub selecting: bool,
+    pub overlay_placed: bool,
+    pub overlay_place_applied: bool,
     pub settings: ui::SettingsState,
     pub history: ui::HistoryState,
     pub quit: bool,
@@ -183,6 +185,7 @@ fn run_gui() {
     startup::apply_startup(config.start_with_windows);
     let settings = ui::SettingsState::from_config(&config);
     let history = ui::HistoryState::load();
+    let overlay_placed = config.popup_x.is_some() && config.popup_y.is_some();
 
     let mut app = App {
         overlay: OverlayState::new(),
@@ -220,6 +223,8 @@ fn run_gui() {
         sel_anchor: None,
         sel_caret: None,
         selecting: false,
+        overlay_placed,
+        overlay_place_applied: false,
         settings,
         history,
         quit: false,

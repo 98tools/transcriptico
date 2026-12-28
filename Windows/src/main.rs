@@ -54,6 +54,7 @@ pub const WM_OVERLAY_SCROLL: u32 = WM_APP + 11;
 pub const WM_OVERLAY_SETTINGS: u32 = WM_APP + 12;
 pub const WM_OVERLAY_HISTORY: u32 = WM_APP + 15;
 pub const WM_OVERLAY_WRITE: u32 = WM_APP + 17;
+pub const WM_OVERLAY_MOVED: u32 = WM_APP + 18;
 pub static APP_HWND: AtomicIsize = AtomicIsize::new(0);
 
 const HOTKEY_DICTATE: i32 = 1;
@@ -342,6 +343,12 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_OVERLAY_WRITE => {
             toggle_write(app);
+            0
+        }
+        WM_OVERLAY_MOVED => {
+            app.config.popup_x = Some(wparam as i32);
+            app.config.popup_y = Some(lparam as i32);
+            app.config.save();
             0
         }
         WM_HISTORY_COPY => {
