@@ -1,9 +1,9 @@
-use crate::config::Config;
+use crate::config::{AudioSource, Config};
 use crate::models::{self, LANGUAGES};
 use crate::theme::Theme;
 use crate::winutil::{
-    app_icon, apply_window_icons, delete_obj, font_regular, font_semibold, hiword, loword,
-    prep_text, solid_brush, wide, work_area, APP_NAME,
+    app_icon, apply_window_icons, delete_obj, font_icon, font_regular, font_semibold, hiword,
+    loword, prep_text, solid_brush, wide, work_area, APP_NAME,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
@@ -43,6 +43,8 @@ struct SettingsState {
     follow_focus: bool,
     refocus_target: bool,
     save_history: bool,
+    dictate_source: AudioSource,
+    listen_source: AudioSource,
     silence_seconds: f32,
     scroll: i32,
     status: String,
@@ -100,7 +102,7 @@ impl SettingsWindow {
             let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
             let margin = (16.0 * dpi) as i32;
             let scaled_w = ((560.0 * dpi) as i32).min(area.right - area.left - margin);
-            let scaled_h = ((820.0 * dpi) as i32).min(area.bottom - area.top - margin);
+            let scaled_h = ((950.0 * dpi) as i32).min(area.bottom - area.top - margin);
             windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
@@ -158,6 +160,8 @@ impl SettingsWindow {
                 cfg.follow_focus = state.follow_focus;
                 cfg.refocus_target = state.refocus_target;
                 cfg.save_history = state.save_history;
+                cfg.dictate_source = state.dictate_source;
+                cfg.listen_source = state.listen_source;
                 cfg.silence_seconds = state.silence_seconds;
                 cfg.normalize();
             }
@@ -204,6 +208,8 @@ fn state_from_config(config: &Config) -> SettingsState {
         follow_focus: config.follow_focus,
         refocus_target: config.refocus_target,
         save_history: config.save_history,
+        dictate_source: config.dictate_source,
+        listen_source: config.listen_source,
         silence_seconds: config.silence_seconds,
         scroll: 0,
         status: "Save to keep these languages, silence timeout, and history.".into(),
@@ -254,6 +260,12 @@ struct Layout {
     follow: RECT,
     refocus: RECT,
     history: RECT,
+    dictate_label: RECT,
+    dictate_mic: RECT,
+    dictate_pc: RECT,
+    listen_label: RECT,
+    listen_mic: RECT,
+    listen_pc: RECT,
     open_history: RECT,
     save: RECT,
     close: RECT,
@@ -264,7 +276,7 @@ fn layout(w: i32, h: i32, dpi: f32) -> Layout {
     let pad = (20.0 * dpi) as i32;
     let row_h = (30.0 * dpi) as i32;
     let list_top = (78.0 * dpi) as i32;
-    let reserved_below = (430.0 * dpi) as i32;
+    let reserved_below = (580.0 * dpi) as i32;
     let rows = ((h - list_top - reserved_below) / row_h).clamp(4, 8);
     let list_bottom = list_top + row_h * rows;
     Layout {
@@ -316,11 +328,47 @@ fn layout(w: i32, h: i32, dpi: f32) -> Layout {
             right: w - pad,
             bottom: list_bottom + (284.0 * dpi) as i32,
         },
+        dictate_label: RECT {
+            left: pad,
+            top: list_bottom + (292.0 * dpi) as i32,
+            right: w - pad,
+            bottom: list_bottom + (312.0 * dpi) as i32,
+        },
+        dictate_mic: RECT {
+            left: pad,
+            top: list_bottom + (316.0 * dpi) as i32,
+            right: (w / 2) - (6.0 * dpi) as i32,
+            bottom: list_bottom + (360.0 * dpi) as i32,
+        },
+        dictate_pc: RECT {
+            left: (w / 2) + (6.0 * dpi) as i32,
+            top: list_bottom + (316.0 * dpi) as i32,
+            right: w - pad,
+            bottom: list_bottom + (360.0 * dpi) as i32,
+        },
+        listen_label: RECT {
+            left: pad,
+            top: list_bottom + (368.0 * dpi) as i32,
+            right: w - pad,
+            bottom: list_bottom + (388.0 * dpi) as i32,
+        },
+        listen_mic: RECT {
+            left: pad,
+            top: list_bottom + (392.0 * dpi) as i32,
+            right: (w / 2) - (6.0 * dpi) as i32,
+            bottom: list_bottom + (436.0 * dpi) as i32,
+        },
+        listen_pc: RECT {
+            left: (w / 2) + (6.0 * dpi) as i32,
+            top: list_bottom + (392.0 * dpi) as i32,
+            right: w - pad,
+            bottom: list_bottom + (436.0 * dpi) as i32,
+        },
         open_history: RECT {
             left: pad,
-            top: list_bottom + (296.0 * dpi) as i32,
+            top: list_bottom + (448.0 * dpi) as i32,
             right: pad + (150.0 * dpi) as i32,
-            bottom: list_bottom + (328.0 * dpi) as i32,
+            bottom: list_bottom + (480.0 * dpi) as i32,
         },
         save: RECT {
             left: w - pad - (188.0 * dpi) as i32,
@@ -495,6 +543,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     let title_font = font_semibold((22.0 * dpi) as i32);
     let body_font = font_regular((14.0 * dpi) as i32);
     let small_font = font_regular((12.0 * dpi) as i32);
+    let icon_font = font_icon((16.0 * dpi) as i32);
     let state = state_mut(hwnd);
 
     SelectObject(hdc, title_font);
@@ -701,6 +750,72 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
             body_font,
             dpi,
         );
+        SelectObject(hdc, small_font);
+        prep_text(hdc, theme.muted);
+        let mut dictate_label = lay.dictate_label;
+        let dictate_label_w = wide("Writing  ·  speak and write");
+        DrawTextW(
+            hdc,
+            dictate_label_w.as_ptr(),
+            -1,
+            &mut dictate_label,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        draw_source_toggle(
+            hdc,
+            lay.dictate_mic,
+            state.dictate_source.mic_on(),
+            "\u{E720}",
+            "Microphone",
+            theme,
+            icon_font,
+            body_font,
+            dpi,
+        );
+        draw_source_toggle(
+            hdc,
+            lay.dictate_pc,
+            state.dictate_source.desktop_on(),
+            "\u{E7F5}",
+            "PC audio",
+            theme,
+            icon_font,
+            body_font,
+            dpi,
+        );
+        SelectObject(hdc, small_font);
+        prep_text(hdc, theme.muted);
+        let mut listen_label = lay.listen_label;
+        let listen_label_w = wide("Listening  ·  listen and display");
+        DrawTextW(
+            hdc,
+            listen_label_w.as_ptr(),
+            -1,
+            &mut listen_label,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+        draw_source_toggle(
+            hdc,
+            lay.listen_mic,
+            state.listen_source.mic_on(),
+            "\u{E720}",
+            "Microphone",
+            theme,
+            icon_font,
+            body_font,
+            dpi,
+        );
+        draw_source_toggle(
+            hdc,
+            lay.listen_pc,
+            state.listen_source.desktop_on(),
+            "\u{E7F5}",
+            "PC audio",
+            theme,
+            icon_font,
+            body_font,
+            dpi,
+        );
         draw_pill(
             hdc,
             lay.open_history,
@@ -733,6 +848,7 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
     delete_obj(title_font);
     delete_obj(body_font);
     delete_obj(small_font);
+    delete_obj(icon_font);
 }
 
 unsafe fn draw_check(hdc: HDC, rc: RECT, checked: bool, enabled: bool, theme: Theme) {
@@ -939,6 +1055,56 @@ unsafe fn draw_slider(hdc: HDC, rc: RECT, seconds: f32, theme: Theme, dpi: f32) 
     delete_obj(knob_brush);
 }
 
+unsafe fn draw_source_toggle(
+    hdc: HDC,
+    rc: RECT,
+    on: bool,
+    icon: &str,
+    label: &str,
+    theme: Theme,
+    icon_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    body_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    dpi: f32,
+) {
+    let bg = if on { theme.accent } else { theme.bg_elev };
+    let fg = if on { theme.accent_text } else { theme.text };
+    let brush = solid_brush(bg);
+    FillRect(hdc, &rc, brush);
+    delete_obj(brush);
+    SelectObject(hdc, icon_font);
+    prep_text(hdc, fg);
+    let mut icon_rc = RECT {
+        left: rc.left + (12.0 * dpi) as i32,
+        top: rc.top,
+        right: rc.left + (36.0 * dpi) as i32,
+        bottom: rc.bottom,
+    };
+    let glyph = wide(icon);
+    DrawTextW(
+        hdc,
+        glyph.as_ptr(),
+        -1,
+        &mut icon_rc,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(hdc, body_font);
+    prep_text(hdc, fg);
+    let mut text = RECT {
+        left: rc.left + (40.0 * dpi) as i32,
+        top: rc.top,
+        right: rc.right - (10.0 * dpi) as i32,
+        bottom: rc.bottom,
+    };
+    let t = wide(label);
+    DrawTextW(
+        hdc,
+        t.as_ptr(),
+        -1,
+        &mut text,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+}
+
 unsafe fn draw_pill(
     hdc: HDC,
     rc: RECT,
@@ -1010,6 +1176,18 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
         state.refocus_target = !state.refocus_target;
     } else if hit(lay.history, x, y) {
         state.save_history = !state.save_history;
+    } else if hit(lay.dictate_mic, x, y) {
+        state.dictate_source = state.dictate_source.with_mic(!state.dictate_source.mic_on());
+    } else if hit(lay.dictate_pc, x, y) {
+        state.dictate_source = state
+            .dictate_source
+            .with_desktop(!state.dictate_source.desktop_on());
+    } else if hit(lay.listen_mic, x, y) {
+        state.listen_source = state.listen_source.with_mic(!state.listen_source.mic_on());
+    } else if hit(lay.listen_pc, x, y) {
+        state.listen_source = state
+            .listen_source
+            .with_desktop(!state.listen_source.desktop_on());
     } else if hit(lay.open_history, x, y) {
         PostMessageW(parent, WM_SETTINGS_HISTORY, hwnd as usize, 0);
     } else if hit(lay.save, x, y) {

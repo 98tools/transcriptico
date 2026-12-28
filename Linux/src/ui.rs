@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{AudioSource, Config};
 use crate::history::{self, HistoryEntry};
 use crate::models::{self, LANGUAGES};
 use crate::theme::Theme;
@@ -26,6 +26,8 @@ pub struct OverlayState {
     pub lang_menu_open: bool,
     pub lang_menu_scroll: i32,
     pub follow_focus: bool,
+    pub live: bool,
+    pub write: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -43,6 +45,8 @@ impl OverlayState {
             lang_menu_open: false,
             lang_menu_scroll: 0,
             follow_focus: false,
+            live: false,
+            write: true,
             transcript: String::new(),
             level: 0.0,
             progress: None,
@@ -67,6 +71,8 @@ pub struct SettingsState {
     pub follow_focus: bool,
     pub refocus_target: bool,
     pub save_history: bool,
+    pub dictate_source: AudioSource,
+    pub listen_source: AudioSource,
     pub silence_seconds: f32,
 }
 
@@ -91,6 +97,8 @@ impl SettingsState {
             follow_focus: config.follow_focus,
             refocus_target: config.refocus_target,
             save_history: config.save_history,
+            dictate_source: config.dictate_source,
+            listen_source: config.listen_source,
             silence_seconds: config.silence_seconds,
         }
     }
@@ -108,6 +116,8 @@ impl SettingsState {
         cfg.follow_focus = self.follow_focus;
         cfg.refocus_target = self.refocus_target;
         cfg.save_history = self.save_history;
+        cfg.dictate_source = self.dictate_source;
+        cfg.listen_source = self.listen_source;
         cfg.silence_seconds = self.silence_seconds;
         cfg.normalize();
         cfg
@@ -237,9 +247,20 @@ impl eframe::App for TranscripticoApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::new(200.0, 48.0)));
             let size = overlay_size(&self.app);
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-            if let Some(pos) = overlay_pos(ctx, size) {
+            if self.app.overlay_placed {
+                if !self.app.overlay_place_applied {
+                    if let (Some(x), Some(y)) = (self.app.config.popup_x, self.app.config.popup_y) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(
+                            x as f32, y as f32,
+                        )));
+                    }
+                    self.app.overlay_place_applied = true;
+                }
+            } else if let Some(pos) = overlay_pos(ctx, size) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
             }
+        } else {
+            self.app.overlay_place_applied = false;
         }
     }
 
@@ -339,6 +360,8 @@ pub fn display_text(state: &OverlayState) -> String {
             let status = state.status.trim();
             if !status.is_empty() && status != "Listening…" && status != "Ready" {
                 status.to_string()
+            } else if state.live {
+                "Listening to PC audio…".into()
             } else {
                 "Listening…".into()
             }
@@ -349,7 +372,7 @@ pub fn display_text(state: &OverlayState) -> String {
 
 fn overlay_size(app: &App) -> Vec2 {
     let expanded = app.hover || app.overlay.lang_menu_open || app.selecting;
-    let width = if expanded { 520.0 } else { 440.0 };
+    let width = if expanded { 580.0 } else { 440.0 };
     let lines = display_text(&app.overlay).chars().filter(|c| *c == '\n').count() + 1;
     let text_h = if expanded {
         (lines as f32 * 22.0).clamp(44.0, 132.0)
@@ -399,6 +422,25 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
         .corner_radius(12.0)
         .inner_margin(16.0);
     ui.set_min_size(ui.available_size());
+    let move_response = ui.interact(
+        ui.max_rect(),
+        ui.id().with("overlay-move"),
+        Sense::drag(),
+    );
+    if move_response.drag_started() {
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        app.overlay_placed = true;
+        app.overlay_place_applied = true;
+    }
+    if move_response.drag_stopped() {
+        if let Some(rect) = ui.ctx().input(|i| i.viewport().outer_rect) {
+            app.config.popup_x = Some(rect.min.x.round() as i32);
+            app.config.popup_y = Some(rect.min.y.round() as i32);
+            app.config.save();
+            app.overlay_placed = true;
+        }
+    }
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         let body = display_text(&app.overlay);
@@ -447,8 +489,21 @@ fn draw_overlay(ui: &mut egui::Ui, app: &mut App) {
                 if pill(ui, "History", theme, false).clicked() {
                     app.send(UiCmd::History);
                 }
-                if pill(ui, if app.copied { "Copied" } else { "Copy" }, theme, false).clicked() {
+                if icon_pill(
+                    ui,
+                    if app.copied { "Copied" } else { "Copy" },
+                    theme,
+                    false,
+                    PillIcon::Copy,
+                )
+                .clicked()
+                {
                     app.copy_overlay();
+                }
+                if app.overlay.mode == OverlayMode::Listening
+                    && icon_pill(ui, "Writing", theme, app.overlay.write, PillIcon::Write).clicked()
+                {
+                    app.send(UiCmd::ToggleWrite);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if app.overlay.mode == OverlayMode::Setup {
@@ -639,6 +694,12 @@ fn draw_settings(ui: &mut egui::Ui, app: &mut App) {
         );
     });
     ui.checkbox(&mut app.settings.save_history, "Save dictation history");
+    ui.add_space(4.0);
+    ui.label("Writing  ·  speak and write");
+    source_row(ui, &mut app.settings.dictate_source, theme);
+    ui.add_space(4.0);
+    ui.label("Listening  ·  listen and display");
+    source_row(ui, &mut app.settings.listen_source, theme);
     if ui.button("Open history").clicked() {
         app.send(UiCmd::History);
     }
@@ -770,6 +831,161 @@ fn ellipsize(text: &str, max: usize) -> String {
         format!("{taken}…")
     } else {
         taken
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SourceIcon {
+    Microphone,
+    Pc,
+}
+
+fn source_row(ui: &mut egui::Ui, source: &mut AudioSource, theme: Theme) {
+    ui.horizontal(|ui| {
+        if source_toggle(ui, source.mic_on(), SourceIcon::Microphone, "Microphone", theme).clicked()
+        {
+            *source = source.with_mic(!source.mic_on());
+        }
+        if source_toggle(ui, source.desktop_on(), SourceIcon::Pc, "PC audio", theme).clicked() {
+            *source = source.with_desktop(!source.desktop_on());
+        }
+    });
+}
+
+fn source_toggle(
+    ui: &mut egui::Ui,
+    on: bool,
+    icon: SourceIcon,
+    label: &str,
+    theme: Theme,
+) -> egui::Response {
+    let (fill, text) = if on {
+        (theme.accent, theme.accent_text)
+    } else {
+        (theme.bg_elev, theme.text)
+    };
+    let response = ui.add(
+        egui::Button::new(egui::RichText::new(format!("     {label}")).color(text))
+            .fill(fill)
+            .min_size(Vec2::new(148.0, 36.0)),
+    );
+    let icon_center = Pos2::new(response.rect.left() + 18.0, response.rect.center().y);
+    paint_source_icon(ui, icon_center, icon, text);
+    response
+}
+
+fn paint_source_icon(ui: &egui::Ui, center: Pos2, icon: SourceIcon, color: Color32) {
+    let painter = ui.painter();
+    match icon {
+        SourceIcon::Microphone => {
+            painter.circle_stroke(center + Vec2::new(0.0, -3.0), 5.0, Stroke::new(1.6, color));
+            painter.line_segment(
+                [
+                    center + Vec2::new(0.0, 2.0),
+                    center + Vec2::new(0.0, 7.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+            painter.line_segment(
+                [
+                    center + Vec2::new(-4.0, 7.0),
+                    center + Vec2::new(4.0, 7.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+        }
+        SourceIcon::Pc => {
+            let screen = Rect::from_center_size(center + Vec2::new(0.0, -2.0), Vec2::new(14.0, 10.0));
+            painter.rect_stroke(screen, 1.5, Stroke::new(1.6, color), egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    center + Vec2::new(-4.0, 6.0),
+                    center + Vec2::new(4.0, 6.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PillIcon {
+    Copy,
+    Write,
+}
+
+fn icon_pill(
+    ui: &mut egui::Ui,
+    label: &str,
+    theme: Theme,
+    accent: bool,
+    icon: PillIcon,
+) -> egui::Response {
+    let (fill, text) = if accent {
+        (theme.accent, theme.accent_text)
+    } else {
+        (theme.bg_elev, theme.text)
+    };
+    let font = FontId::proportional(13.0);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), text);
+    let icon_w = 14.0;
+    let gap = 8.0;
+    let pad_x = 12.0;
+    let width = pad_x * 2.0 + icon_w + gap + galley.size().x;
+    let response = ui.add(
+        egui::Button::new("")
+            .fill(fill)
+            .min_size(Vec2::new(width, 24.0)),
+    );
+    let total = icon_w + gap + galley.size().x;
+    let start = response.rect.center().x - total / 2.0;
+    let icon_center = Pos2::new(start + icon_w / 2.0, response.rect.center().y);
+    paint_pill_icon(ui, icon_center, icon, text, fill);
+    ui.painter().galley(
+        Pos2::new(
+            start + icon_w + gap,
+            response.rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        text,
+    );
+    response
+}
+
+fn paint_pill_icon(ui: &egui::Ui, center: Pos2, icon: PillIcon, color: Color32, fill: Color32) {
+    let painter = ui.painter();
+    let stroke = Stroke::new(1.5, color);
+    match icon {
+        PillIcon::Copy => {
+            let back = Rect::from_center_size(center + Vec2::new(-1.6, -1.6), Vec2::new(8.0, 9.0));
+            let front = Rect::from_center_size(center + Vec2::new(1.6, 1.6), Vec2::new(8.0, 9.0));
+            painter.rect_stroke(back, 1.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(front, 1.0, fill);
+            painter.rect_stroke(front, 1.0, stroke, egui::StrokeKind::Middle);
+        }
+        PillIcon::Write => {
+            painter.line_segment(
+                [
+                    center + Vec2::new(-4.5, 4.5),
+                    center + Vec2::new(3.5, -3.5),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    center + Vec2::new(2.2, -4.8),
+                    center + Vec2::new(4.8, -2.2),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    center + Vec2::new(-5.2, 5.2),
+                    center + Vec2::new(-2.6, 4.0),
+                ],
+                stroke,
+            );
+        }
     }
 }
 

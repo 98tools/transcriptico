@@ -54,6 +54,8 @@ pub struct OverlayState {
     pub lang_menu_open: bool,
     pub lang_menu_scroll: i32,
     pub follow_focus: bool,
+    pub live: bool,
+    pub write: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -72,6 +74,10 @@ pub struct Overlay {
     selecting: bool,
     copied: bool,
     copy_latch: bool,
+    place: Option<(i32, i32)>,
+    moving: bool,
+    move_dx: i32,
+    move_dy: i32,
 }
 
 impl Overlay {
@@ -123,6 +129,8 @@ impl Overlay {
                 lang_menu_open: false,
                 lang_menu_scroll: 0,
                 follow_focus: false,
+                live: false,
+                write: true,
                 transcript: String::new(),
                 level: 0.0,
                 progress: None,
@@ -137,6 +145,16 @@ impl Overlay {
             selecting: false,
             copied: false,
             copy_latch: false,
+            place: {
+                let cfg = crate::config::Config::load();
+                match (cfg.popup_x, cfg.popup_y) {
+                    (Some(x), Some(y)) => Some((x, y)),
+                    _ => None,
+                }
+            },
+            moving: false,
+            move_dx: 0,
+            move_dy: 0,
         }
     }
 
@@ -206,7 +224,7 @@ impl Overlay {
     fn layout(&mut self) {
         let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0;
         let expanded = self.expanded();
-        let w = ((if expanded { 520.0 } else { 440.0 }) * dpi) as i32;
+        let w = ((if expanded { 580.0 } else { 440.0 }) * dpi) as i32;
         let text_h = self.measure_text_height(w, dpi, expanded);
         let mut h = (16.0 * dpi) as i32 + text_h + (16.0 * dpi) as i32;
         if self.state.progress.is_some() {
@@ -227,8 +245,19 @@ impl Overlay {
             }
         }
         let area = work_area();
-        let x = area.left + ((area.right - area.left) - w) / 2;
-        let y = area.bottom - h - (18.0 * dpi) as i32;
+        let (mut x, mut y) = if let Some((px, py)) = self.place {
+            (px, py)
+        } else {
+            (
+                area.left + ((area.right - area.left) - w) / 2,
+                area.bottom - h - (18.0 * dpi) as i32,
+            )
+        };
+        x = x.clamp(area.left, (area.right - w).max(area.left));
+        y = y.clamp(area.top, (area.bottom - h).max(area.top));
+        if self.place.is_some() {
+            self.place = Some((x, y));
+        }
         unsafe {
             SetWindowPos(
                 self.hwnd,
@@ -332,6 +361,13 @@ unsafe extern "system" fn overlay_proc(
                     overlay.hover = true;
                     overlay.layout();
                 }
+                if overlay.moving {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    overlay.place = Some((pt.x - overlay.move_dx, pt.y - overlay.move_dy));
+                    overlay.layout();
+                    return 0;
+                }
                 if overlay.selecting {
                     let x = loword(lparam as u32);
                     let y = hiword(lparam as u32);
@@ -344,7 +380,7 @@ unsafe extern "system" fn overlay_proc(
         WM_MOUSELEAVE => {
             if let Some(overlay) = overlay_mut(hwnd) {
                 overlay.tracking = false;
-                if overlay.selecting || overlay.state.lang_menu_open {
+                if overlay.selecting || overlay.moving || overlay.state.lang_menu_open {
                     return 0;
                 }
                 let mut pt = POINT { x: 0, y: 0 };
@@ -369,7 +405,10 @@ unsafe extern "system" fn overlay_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             if let Some(overlay) = overlay_mut(hwnd) {
-                if text_rect(overlay, hwnd).contains(x, y) && !hits_control(overlay, hwnd, x, y) {
+                if hits_control(overlay, hwnd, x, y) {
+                    return 0;
+                }
+                if text_rect(overlay, hwnd).contains(x, y) {
                     let index = hit_char(overlay, hwnd, x, y);
                     overlay.sel_anchor = Some(index);
                     overlay.sel_caret = Some(index);
@@ -377,6 +416,21 @@ unsafe extern "system" fn overlay_proc(
                     overlay.copied = false;
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, std::ptr::null(), 0);
+                } else {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    let mut rc = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 0,
+                        bottom: 0,
+                    };
+                    GetCursorPos(&mut pt);
+                    GetWindowRect(hwnd, &mut rc);
+                    overlay.moving = true;
+                    overlay.move_dx = pt.x - rc.left;
+                    overlay.move_dy = pt.y - rc.top;
+                    overlay.place = Some((rc.left, rc.top));
+                    SetCapture(hwnd);
                 }
             }
             0
@@ -395,6 +449,20 @@ unsafe extern "system" fn overlay_proc(
             let x = loword(lparam as u32);
             let y = hiword(lparam as u32);
             if let Some(overlay) = overlay_mut(hwnd) {
+                if overlay.moving {
+                    overlay.moving = false;
+                    ReleaseCapture();
+                    if let Some((px, py)) = overlay.place {
+                        let target = crate::APP_HWND.load(std::sync::atomic::Ordering::SeqCst) as HWND;
+                        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            target,
+                            crate::WM_OVERLAY_MOVED,
+                            px as usize,
+                            py as isize,
+                        );
+                    }
+                    return 0;
+                }
                 if overlay.selecting {
                     overlay.selecting = false;
                     ReleaseCapture();
@@ -715,14 +783,38 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         let buttons = action_buttons(w, h, dpi, overlay.state.mode);
         draw_icon_button(hdc, buttons.settings, "\u{E713}", theme, icon_font);
         draw_icon_button(hdc, buttons.history, "\u{E81C}", theme, icon_font);
-        draw_button(
+        draw_icon_label_button(
             hdc,
             buttons.copy,
+            "\u{E8C8}",
             if overlay.copied { "Copied" } else { "Copy" },
             theme.bg_elev,
             theme.text,
+            icon_font,
             small_font,
+            dpi,
         );
+        if overlay.state.mode == OverlayMode::Listening {
+            draw_icon_label_button(
+                hdc,
+                buttons.write,
+                "\u{E70F}",
+                "Writing",
+                if overlay.state.write {
+                    theme.accent
+                } else {
+                    theme.bg_elev
+                },
+                if overlay.state.write {
+                    theme.accent_text
+                } else {
+                    theme.text
+                },
+                icon_font,
+                small_font,
+                dpi,
+            );
+        }
         if overlay.state.mode != OverlayMode::Setup {
             draw_button(
                 hdc,
@@ -779,7 +871,13 @@ fn display_text(state: &OverlayState) -> String {
             }
         }
         OverlayMode::Error => state.status.clone(),
-        _ => "Listening…".into(),
+        _ => {
+            if state.live {
+                "Listening to PC audio…".into()
+            } else {
+                "Listening…".into()
+            }
+        }
     }
 }
 
@@ -1028,6 +1126,61 @@ unsafe fn draw_button(
     );
 }
 
+unsafe fn draw_icon_label_button(
+    hdc: HDC,
+    rc: RECT,
+    glyph: &str,
+    label: &str,
+    bg: u32,
+    fg: u32,
+    icon_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    text_font: windows_sys::Win32::Graphics::Gdi::HFONT,
+    dpi: f32,
+) {
+    let brush = solid_brush(bg);
+    FillRect(hdc, &rc, brush);
+    delete_obj(brush);
+    SelectObject(hdc, icon_font);
+    let icon_w = text_width(hdc, glyph).max((14.0 * dpi) as i32);
+    SelectObject(hdc, text_font);
+    let label_w = text_width(hdc, label);
+    let gap = (8.0 * dpi) as i32;
+    let total = icon_w + gap + label_w;
+    let start = rc.left + ((rc.right - rc.left) - total).max(0) / 2;
+    SelectObject(hdc, icon_font);
+    prep_text(hdc, fg);
+    let mut icon_rc = RECT {
+        left: start,
+        top: rc.top,
+        right: start + icon_w,
+        bottom: rc.bottom,
+    };
+    let icon = wide(glyph);
+    DrawTextW(
+        hdc,
+        icon.as_ptr(),
+        -1,
+        &mut icon_rc,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SelectObject(hdc, text_font);
+    prep_text(hdc, fg);
+    let mut text_rc = RECT {
+        left: start + icon_w + gap,
+        top: rc.top,
+        right: rc.right,
+        bottom: rc.bottom,
+    };
+    let text = wide(label);
+    DrawTextW(
+        hdc,
+        text.as_ptr(),
+        -1,
+        &mut text_rc,
+        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+}
+
 unsafe fn draw_icon_button(hdc: HDC, rc: RECT, glyph: &str, theme: Theme, font: windows_sys::Win32::Graphics::Gdi::HFONT) {
     let brush = solid_brush(theme.bg_elev);
     FillRect(hdc, &rc, brush);
@@ -1239,6 +1392,7 @@ struct ActionButtons {
     settings: RECT,
     history: RECT,
     copy: RECT,
+    write: RECT,
     cancel: RECT,
     done: RECT,
 }
@@ -1259,11 +1413,18 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         right: settings.right + (8.0 * dpi) as i32 + (32.0 * dpi) as i32,
         bottom: top + bh,
     };
-    let copy_w = (64.0 * dpi) as i32;
+    let copy_w = (96.0 * dpi) as i32;
     let copy = RECT {
         left: history.right + (8.0 * dpi) as i32,
         top,
         right: history.right + (8.0 * dpi) as i32 + copy_w,
+        bottom: top + bh,
+    };
+    let write_w = (108.0 * dpi) as i32;
+    let write = RECT {
+        left: copy.right + (8.0 * dpi) as i32,
+        top,
+        right: copy.right + (8.0 * dpi) as i32 + write_w,
         bottom: top + bh,
     };
     let bw = (68.0 * dpi) as i32;
@@ -1287,6 +1448,7 @@ fn action_buttons(w: i32, h: i32, dpi: f32, mode: OverlayMode) -> ActionButtons 
         settings,
         history,
         copy,
+        write,
         cancel,
         done,
     }
@@ -1308,6 +1470,7 @@ unsafe fn hits_control(overlay: &Overlay, hwnd: HWND, x: i32, y: i32) -> bool {
     if hit(buttons.settings, x, y)
         || hit(buttons.history, x, y)
         || hit(buttons.copy, x, y)
+        || (overlay.state.mode == OverlayMode::Listening && hit(buttons.write, x, y))
         || hit(buttons.done, x, y)
         || hit(buttons.cancel, x, y)
     {
@@ -1371,6 +1534,15 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
     if hit(buttons.copy, x, y) {
         overlay.copy_transcript();
         InvalidateRect(hwnd, std::ptr::null(), 0);
+        return;
+    }
+    if overlay.state.mode == OverlayMode::Listening && hit(buttons.write, x, y) {
+        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+            target,
+            crate::WM_OVERLAY_WRITE,
+            0,
+            0,
+        );
         return;
     }
     if overlay.state.mode != OverlayMode::Setup && hit(buttons.done, x, y) {

@@ -5,6 +5,12 @@ use std::path::PathBuf;
 fn default_silence() -> f32 {
     3.0
 }
+fn default_dictate_source() -> AudioSource {
+    AudioSource::Microphone
+}
+fn default_listen_source() -> AudioSource {
+    AudioSource::Desktop
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
@@ -33,6 +39,58 @@ pub struct Config {
     /// Keep each finished or cancelled dictation so it can be copied or inserted later.
     #[serde(default)]
     pub save_history: bool,
+    /// Inputs used while Writing is on. Default: microphone.
+    #[serde(default = "default_dictate_source")]
+    pub dictate_source: AudioSource,
+    /// Inputs used while Writing is off. Default: PC audio.
+    #[serde(default = "default_listen_source")]
+    pub listen_source: AudioSource,
+    /// Writing types recognized text. Off listens and displays only.
+    /// The last popup choice is the default for the next shortcut open.
+    #[serde(default = "default_true")]
+    pub write: bool,
+    /// Last dragged popup position. Missing means the default bottom-center place.
+    #[serde(default)]
+    pub popup_x: Option<i32>,
+    #[serde(default)]
+    pub popup_y: Option<i32>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSource {
+    Microphone,
+    Desktop,
+    #[default]
+    Both,
+}
+
+impl AudioSource {
+    pub fn mic_on(self) -> bool {
+        matches!(self, AudioSource::Microphone | AudioSource::Both)
+    }
+
+    pub fn desktop_on(self) -> bool {
+        matches!(self, AudioSource::Desktop | AudioSource::Both)
+    }
+
+    pub fn with_mic(self, on: bool) -> Self {
+        match (on, self.desktop_on()) {
+            (true, true) => AudioSource::Both,
+            (true, false) => AudioSource::Microphone,
+            (false, true) => AudioSource::Desktop,
+            (false, false) => self,
+        }
+    }
+
+    pub fn with_desktop(self, on: bool) -> Self {
+        match (self.mic_on(), on) {
+            (true, true) => AudioSource::Both,
+            (true, false) => AudioSource::Microphone,
+            (false, true) => AudioSource::Desktop,
+            (false, false) => self,
+        }
+    }
 }
 
 fn default_language() -> String {
@@ -53,6 +111,11 @@ impl Default for Config {
             follow_focus: false,
             refocus_target: false,
             save_history: false,
+            dictate_source: AudioSource::Microphone,
+            listen_source: AudioSource::Desktop,
+            write: true,
+            popup_x: None,
+            popup_y: None,
         }
     }
 }

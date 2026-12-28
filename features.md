@@ -25,11 +25,11 @@ Present.
 - Spoken language identification uses `tinylid`.
 - Speech detection uses Silero VAD.
 - Paragraph breaks use `tinypar`.
-- Microphone audio is converted to mono 16 kHz before recognition. Multi-channel input is mixed down to mono. Other sample rates are resampled to 16 kHz.
+- Captured audio is converted to mono 16 kHz before recognition. Multi-channel input is mixed down to mono. Other sample rates are resampled to 16 kHz.
 - The recognizer may use up to 4 threads.
 - Live results include unfinished partial text and committed text. The popup shows the live transcript. Committed pieces are written into the target text box as they arrive.
 - Paragraph breaks in the transcript become line breaks in the typed text.
-- If the microphone is missing or cannot start, dictation stops and the popup shows the error.
+- If the chosen audio source is missing or cannot start, dictation stops and the popup shows the error.
 
 Shared model files:
 
@@ -139,11 +139,17 @@ Present.
 - On Windows the global hotkey is **Ctrl+Shift+Space**. On Linux the global hotkey is **Ctrl+Alt+Space**. The same hotkey finishes an active dictation. The tray menu can also start or finish dictation. A left click on the tray icon toggles dictation.
 - On Android the reachable dictate control is the **Dictate** button in the app and the overlay logo shown over other apps while the keyboard is open. Tapping that logo starts or finishes dictation. On iOS it is the **Dictate** button in the app and on the transcriptico keyboard.
 - Other platforms must offer an equivalent start and finish action that works while the user is in another app. Desktop platforms should keep a global shortcut. Phone and web builds should keep a clearly reachable dictate control.
-- If models are still being prepared, starting dictation shows a setup popup that says the models are still preparing, and does not start the microphone.
+- If models are still being prepared, starting dictation shows a setup popup that says the models are still preparing, and does not start audio capture.
 - While dictation is active, **Esc** cancels it. On Windows, Esc is registered only during dictation.
 - Dictation can also finish from the popup **Done** button, or automatically after silence when automatic stop is on.
 - Finishing keeps the text that was already typed. If some recognized text never arrived as a live commit, that remaining text is typed once at the end.
-- Cancel hides the popup and stops the microphone. Text already typed into the target app stays there. Cancel does not delete it.
+- Cancel hides the popup and stops audio capture. Text already typed into the target app stays there. Cancel does not delete it.
+- The desktop shortcut opens one popup. Hovering it shows a **Writing** control. **Writing** on listens and writes the recognized text into the focused app. **Writing** off only transcribes and shows the text in the popup, and never types into another app.
+- Turning **Writing** off during a session stops typing. Text already typed stays. Turning **Writing** on types only speech after that point, and does not dump the earlier caption transcript.
+- The last **Writing** choice is saved and becomes the default the next time the shortcut opens the popup. The default is **Writing** on.
+- While **Writing** is on, the popup uses the Writing inputs saved in Settings. The default is the microphone only.
+- While **Writing** is off, the popup uses the Listening inputs saved in Settings. The default is PC audio only. Switching **Writing** also switches those default inputs, unless the user changed them in Settings.
+- In Settings, Writing and Listening each have **Microphone** and **PC audio** buttons. The user can turn either input on or off for each. At least one stays on.
 - After Done, silence stop, Esc, Cancel, or an error, the popup closes or shows the error. The next dictation starts with an empty transcript.
 
 ## Automatic stop
@@ -156,6 +162,7 @@ Present.
 - The wait can be set from 1 to 60 seconds.
 - Automatic stop happens only after speech has been heard, a language session is ready, at least 1.2 seconds have passed since dictation started, and the silence wait has elapsed.
 - If automatic stop is off, dictation continues until the user finishes or cancels it.
+- With **Writing** off, the popup never stops automatically after silence. It continues until the user finishes or cancels it.
 
 ## Language detection and correction
 
@@ -215,12 +222,15 @@ When a language correction replaces text, the app deletes the characters it inse
 Present.
 
 - The popup sits above the taskbar, centered in the work area, and stays above other windows.
+- The user can drag the popup by its padding to another place. Dragging the transcript still selects text. The last dragged place is kept for the next time the popup opens. If it was never moved, it stays in the default bottom-center place.
 - It does not take keyboard focus, so the target text box can keep receiving typed text.
-- When the pointer is not over it, the popup is compact and shows the live transcript only. Empty live text is shown as **Listening…**.
-- Hovering expands the popup and shows the controls: language chips, the globe button, the overflow dropdown when needed, **Copy**, **Cancel**, **Done**, Settings, and History.
+- When the pointer is not over it, the popup is compact and shows the live transcript only. Empty live text is shown as **Listening…**, or as **Listening to PC audio…** while Writing is off and PC audio is the only input.
+- Hovering expands the popup and shows the controls: language chips, the globe button, the overflow dropdown when needed, **Writing**, **Copy**, **Cancel**, **Done**, Settings, and History.
+- **Copy** and **Writing** each show an icon next to the label.
+- **Writing** is selected when the popup types into the focused app. Clicking it turns typing on or off and saves that choice as the default for the next shortcut open.
 - The compact popup is narrower than the expanded popup. The transcript area grows with the text up to a limit, then scrolls.
 - The user can drag across the transcript to select text. Double-click selects all.
-- **Copy** copies the selection, or the whole transcript if nothing is selected. **Ctrl+C** does the same while the popup is in use. After a successful copy, the button reads **Copied**.
+- **Copy** copies the selection, or the whole transcript if nothing is selected. **Ctrl+C** does the same while the popup is in use. After a successful copy, the button reads **Copied**. The copy icon stays on the button.
 - If the transcript is taller than the popup, the mouse wheel scrolls it and a scrollbar is shown.
 - Text that contains Hebrew, Arabic, or other right-to-left characters is aligned to the right.
 - **Done** finishes dictation. **Cancel** cancels it. In an error state, the finish button reads **Close**.
@@ -252,6 +262,9 @@ Other settings:
 - **Type only new speech into each text box I click**. Default: off.
 - **Return to the original text box when typing**. Default: off. Disabled while follow-the-text-box is on.
 - **Save dictation history**. Default: off.
+- **Writing · speak and write**. **Microphone** and **PC audio** buttons for Writing. Default: Microphone on, PC audio off.
+- **Listening · listen and display**. **Microphone** and **PC audio** buttons for listening with Writing off. Default: PC audio on, Microphone off.
+- Each of those buttons has an icon and a label. Clicking a button turns that input on or off for that choice. At least one input stays on. Saving keeps both choices. The **Writing** choice itself is saved from the popup.
 - **Download checked** downloads the packs for the languages currently checked.
 - **Open history** opens the History window.
 - **Save** stores the settings. **Close** closes the window.
@@ -271,6 +284,9 @@ Default settings:
 | Follow each text box | Off |
 | Return to the original text box | Off |
 | Save dictation history | Off |
+| Writing | On |
+| Writing inputs | Microphone |
+| Listening inputs | PC audio |
 
 Older config files that stored a single `language` value still load. An empty preferred-language list with a specific old language is treated as that one language.
 
@@ -318,6 +334,17 @@ The tray icon tooltip is `transcriptico  •  Ctrl+Shift+Space` on Windows, and 
 - Quit
 
 Other platforms must expose the same actions from the platform's normal menu, even if the control is not a Windows tray icon.
+
+## Desktop audio and live transcription
+
+Present on Windows and Linux.
+
+- The desktop app can hear system playback, not only the microphone. On Windows this uses WASAPI loopback of the default output device. On Linux it uses a monitor or loopback input when the desktop provides one.
+- Settings has separate **Microphone** and **PC audio** buttons for Writing and for Listening.
+- The same shortcut popup can caption a movie or other playback. Hover the popup, turn **Writing** off, and the popup shows captions without typing. Listening uses PC audio by default.
+- Listening uses the same language settings, popup, Copy, Done, Cancel, and Esc as writing.
+- The hotkey starts or finishes the popup. The tray Dictate item and a tray click do the same.
+- If desktop audio cannot be captured, the popup shows the error.
 
 ## Command line
 
