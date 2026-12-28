@@ -59,7 +59,7 @@ export function ModelsPanel() {
   const current = downloadName(download.file)
   const downloading = !!current
   const missingNeeded = needed.some((name) => storedMap[name] == null)
-  const locked = busy || downloading || !!view?.dictating
+  const locked = busy || downloading || !!view?.dictating || !!view?.finishing
 
   async function removeOne(name: string) {
     if (locked) return

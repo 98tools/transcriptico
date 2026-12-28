@@ -4,7 +4,7 @@ import { useAppState } from '../app/useAppState'
 import { transcribeAudioFile } from '../engine/files'
 import { appendText } from '../engine/text'
 import { AUDIO_ACCEPT } from '../lib/audio'
-import { saveConfig, type EngineMode } from '../lib/app-config'
+import { normalizeConfig, saveConfig, type EngineMode } from '../lib/app-config'
 import { LANGUAGES, isRtlText } from '../lib/languages'
 import { pushHistory } from '../lib/history'
 import { EngineToggle } from '../components/EngineToggle'
@@ -20,10 +20,12 @@ export function DictatePage() {
   const [dragging, setDragging] = useState(false)
   const [copied, setCopied] = useState(false)
   const [arming, setArming] = useState(false)
+  const [closing, setClosing] = useState(false)
 
   const starting = arming || !!view?.starting
+  const finishing = closing || !!view?.finishing
   const dictating = !!view?.dictating
-  const live = dictating && !starting ? view?.transcript ?? '' : ''
+  const live = ((dictating && !starting) || finishing) ? view?.transcript ?? '' : ''
   const shown = live ? appendText(field, live) : field
   const rtl = isRtlText(shown)
   const ready = !!view?.ready
@@ -32,55 +34,66 @@ export function DictatePage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && dictating) {
+      if (event.key === 'Escape' && (dictating || finishing)) {
         event.preventDefault()
+        setClosing(false)
+        setArming(false)
         void controller?.cancel()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [controller, dictating])
+  }, [controller, dictating, finishing])
 
   useEffect(() => {
     if (view?.starting || (view && !view.dictating)) setArming(false)
+    if (view?.finishing || (view && !view.dictating && !view.finishing)) setClosing(false)
   }, [view])
 
-  async function chooseEngine(engine: EngineMode) {
+  function chooseEngine(engine: EngineMode) {
     if (engine === config.engine) return
-    const next = await saveConfig({ ...config, engine })
+    const next = normalizeConfig({ ...config, engine })
     setConfig(next)
+    void saveConfig(next)
   }
 
-  async function chooseLanguage(code: string) {
+  function chooseLanguage(code: string) {
     if (code === 'auto') {
       controller?.setIdleLanguage('auto')
       return
     }
-    const next = await saveConfig({
+    const next = normalizeConfig({
       ...config,
       language: code,
       preferred_languages: [code],
     })
     setConfig(next)
     controller?.setIdleLanguage(code)
-    await controller?.boot()
+    void saveConfig(next)
+    void controller?.boot()
   }
 
   async function copyShown() {
     if (!shown) return
-    await navigator.clipboard.writeText(shown)
     setCopied(true)
     setTimeout(() => setCopied(false), 1200)
+    try {
+      await navigator.clipboard.writeText(shown)
+    } catch {
+      setCopied(false)
+    }
   }
 
   async function runFiles(files: FileList | File[]) {
     const list = Array.from(files)
-    if (!list.length || busy || dictating) return
+    if (!list.length || busy || dictating || finishing) return
     if (!ready) {
       setFileStatus(config.engine === 'cloud' ? 'Cloud recognition is still preparing.' : 'The speech models are still preparing.')
       return
     }
     setBusy(true)
+    setFileStatus(list.length > 1 ? `Transcribing ${list.length} files…` : `Transcribing ${list[0].name}…`)
+    setFileProgress(null)
     try {
       let nextField = field
       for (const file of list) {
@@ -112,13 +125,14 @@ export function DictatePage() {
     (view?.mode === 'error' ? view.status : '') ||
     (view?.mode === 'setup' ? view.status : '') ||
     (starting ? (view?.starting ? view.status : 'Starting microphone…') : '') ||
+    (finishing ? (view?.finishing ? view.status : 'Finishing…') : '') ||
     (dictating ? view?.status : '') ||
     (ready ? 'Ready.' : view?.status ?? 'Loading…')
 
   const statusTone =
     bootError || view?.mode === 'error'
       ? 'text-[var(--tc-danger)]'
-      : starting || dictating
+      : starting || finishing || dictating
         ? 'text-[var(--tc-accent)]'
         : 'text-[var(--tc-muted)]'
 
@@ -139,11 +153,11 @@ export function DictatePage() {
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <EngineToggle value={config.engine} disabled={dictating || busy} onChange={(engine) => void chooseEngine(engine)} />
+        <EngineToggle value={config.engine} disabled={dictating || finishing || busy} onChange={chooseEngine} />
         <select
           value={idleLang}
-          disabled={dictating || busy}
-          onChange={(event) => void chooseLanguage(event.target.value)}
+          disabled={dictating || finishing || busy}
+          onChange={(event) => chooseLanguage(event.target.value)}
           className="min-w-[200px] flex-1 rounded-xl border border-[var(--tc-border)] bg-[var(--tc-surface)] px-3 py-2 text-sm sm:max-w-[280px] sm:flex-none"
         >
           <option value="auto">Auto-detect language</option>
@@ -158,26 +172,36 @@ export function DictatePage() {
       <section className="mt-5 rounded-2xl border border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-6 text-center shadow-sm">
         <button
           type="button"
-          disabled={(!ready && view?.mode !== 'error') || busy}
+          disabled={(!ready && view?.mode !== 'error') || busy || finishing}
           onClick={() => {
             if (view?.mode === 'error') {
               void controller?.boot()
               return
             }
-            if (!dictating) setArming(true)
+            if (starting) {
+              setArming(false)
+              void controller?.cancel()
+              return
+            }
+            if (dictating) {
+              setClosing(true)
+              void controller?.finish()
+              return
+            }
+            setArming(true)
             void controller?.start()
           }}
           className={`mx-auto flex h-20 w-20 items-center justify-center rounded-full text-white shadow-md disabled:opacity-50 ${
-            starting
+            starting || finishing
               ? 'bg-[var(--tc-accent)]'
               : dictating
                 ? 'tc-listening bg-[var(--tc-danger)]'
                 : 'bg-[var(--tc-accent)]'
           }`}
-          aria-label={view?.mode === 'error' ? 'Retry' : starting ? 'Cancel' : dictating ? 'Done' : 'Dictate'}
-          aria-busy={starting}
+          aria-label={view?.mode === 'error' ? 'Retry' : starting ? 'Cancel' : finishing ? 'Finishing' : dictating ? 'Done' : 'Dictate'}
+          aria-busy={starting || finishing}
         >
-          {starting ? (
+          {starting || finishing ? (
             <LoaderCircle className="h-8 w-8 tc-spin" />
           ) : dictating ? (
             <Square className="h-7 w-7 fill-current" />
@@ -186,7 +210,7 @@ export function DictatePage() {
           )}
         </button>
         <p className="mt-3 mb-0 text-base font-semibold">
-          {view?.mode === 'error' ? 'Retry' : starting ? 'Starting…' : dictating ? 'Done' : 'Dictate'}
+          {view?.mode === 'error' ? 'Retry' : starting ? 'Starting…' : finishing ? 'Finishing…' : dictating ? 'Done' : 'Dictate'}
         </p>
         <p className={`mt-1 mb-0 min-h-5 text-sm ${statusTone}`}>
           {status}
@@ -200,19 +224,26 @@ export function DictatePage() {
         {dictating && !starting && view?.language && (
           <p className="mt-2 mb-0 text-xs tabular-nums text-[var(--tc-muted)]">{view.language}</p>
         )}
-        {dictating && (
+        {(dictating || finishing) && (
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
-              disabled={starting}
-              onClick={() => void controller?.start()}
+              disabled={starting || finishing}
+              onClick={() => {
+                setClosing(true)
+                void controller?.finish()
+              }}
               className="rounded-lg bg-[var(--tc-accent)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:text-[#003258]"
             >
               Done
             </button>
             <button
               type="button"
-              onClick={() => void controller?.cancel()}
+              onClick={() => {
+                setClosing(false)
+                setArming(false)
+                void controller?.cancel()
+              }}
               className="rounded-lg border border-[var(--tc-border)] px-3 py-1.5 text-sm"
             >
               Cancel
@@ -245,7 +276,7 @@ export function DictatePage() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={busy || dictating}
+              disabled={busy || dictating || finishing}
               onClick={() => inputRef.current?.click()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--tc-border)] px-2.5 py-1.5 text-sm disabled:opacity-50"
             >
@@ -263,7 +294,7 @@ export function DictatePage() {
             </button>
             <button
               type="button"
-              disabled={!shown || dictating}
+              disabled={!shown || dictating || finishing}
               onClick={() => {
                 setField('')
                 setFileStatus('')
@@ -276,7 +307,7 @@ export function DictatePage() {
         </div>
         <textarea
           value={shown}
-          readOnly={dictating || busy}
+          readOnly={dictating || finishing || busy}
           onChange={(event) => setField(event.target.value)}
           placeholder="Speak, or drop an audio or video file here."
           dir={rtl ? 'rtl' : 'ltr'}

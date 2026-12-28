@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
-import { preferredLabel, saveConfig, type EngineMode } from '../lib/app-config'
+import { normalizeConfig, preferredLabel, saveConfig, type EngineMode } from '../lib/app-config'
 import { LANGUAGES, packsForLangs } from '../lib/languages'
 import { downloadPacks, packReady, storedPacks } from '../lib/models'
 import { EngineToggle, engineHint } from '../components/EngineToggle'
@@ -67,7 +67,7 @@ export function SettingsPage() {
       setStatus('Choose at least one language.')
       return
     }
-    const next = await saveConfig({
+    const next = normalizeConfig({
       ...config,
       preferred_languages: codes,
       auto_stop: nextAuto,
@@ -76,6 +76,7 @@ export function SettingsPage() {
       engine: nextEngine,
     })
     setConfig(next)
+    void saveConfig(next)
     if (next.engine === 'cloud') {
       setStatus('Using cloud recognition. Browser models are not needed.')
       await controller?.boot()

@@ -26,6 +26,7 @@ export type DictationView = {
   ready: boolean
   dictating: boolean
   starting: boolean
+  finishing: boolean
 }
 
 type Listener = (view: DictationView, fieldText: string) => void
@@ -45,6 +46,7 @@ const emptyView = (): DictationView => ({
   ready: false,
   dictating: false,
   starting: false,
+  finishing: false,
 })
 
 export class DictationController {
@@ -70,6 +72,7 @@ export class DictationController {
   private cloud: AnyCloudSession | null = null
   private usingLocal = false
   private startSeq = 0
+  private finishSeq = 0
   private cloudLive = false
 
   constructor(config: Config) {
@@ -242,6 +245,7 @@ export class DictationController {
       this.setView({ mode: 'setup', status: 'The models are still preparing.' })
       return
     }
+    if (this.view.finishing) return
     if (this.view.starting) {
       await this.cancel()
       return
@@ -340,6 +344,7 @@ export class DictationController {
         mode: 'error',
         dictating: false,
         starting: false,
+        finishing: false,
         level: 0,
         status: err instanceof Error ? err.message : 'No microphone found',
       })
@@ -431,6 +436,7 @@ export class DictationController {
         status: event.message || 'Cloud recognition error',
         dictating: false,
         starting: false,
+        finishing: false,
       })
       this.cloudLive = false
       this.stopMic()
@@ -535,7 +541,7 @@ export class DictationController {
     this.setView({
       languageCode: lang,
       language: languageName(lang),
-      status: 'Listening…',
+      status: this.view.finishing ? this.view.status : 'Listening…',
       progress: null,
       progressLabel: '',
     })
@@ -585,43 +591,59 @@ export class DictationController {
       await this.cancel()
       return
     }
+    if (this.view.finishing) return
     if (!this.view.dictating && this.view.mode !== 'listening') return
+    const seq = ++this.finishSeq
     this.stopMic()
-    if (this.cloud) {
-      const end = await this.cloud.finishAndWait()
-      this.cloud.close()
-      this.cloud = null
-      if (end.text) this.partial = end.text
-    } else {
-      if (!this.sessionReady) {
-        const audio = concatPcm(this.chunks)
-        if (audio.length) {
-          const guess = await runtime.detect(audio, this.allowed, true)
-          await this.beginLanguage(this.pickLang(guess?.lang), audio)
-        }
-      }
-      await new Promise<void>((resolve) => {
-        const prev = runtime.onAsrMessage
-        runtime.onAsrMessage = (msg) => {
-          prev?.(msg)
-          if (msg.type === 'stopped') resolve()
-        }
-        runtime.stopSession()
-        setTimeout(resolve, 4000)
-      })
-      runtime.onAsrMessage = (msg) => this.onEngine(msg)
-    }
-    const text = (this.partial || this.committed).trim()
-    if (text) this.fieldText = appendText(this.fieldText, text)
-    if (this.config.save_history && text) {
-      await pushHistory(text)
-      this.historyListeners.forEach((fn) => fn())
-    }
     this.cloudLive = false
+    const preview = (this.view.transcript || this.partial || this.committed).trim()
+    this.setView({
+      finishing: true,
+      dictating: false,
+      starting: false,
+      level: 0,
+      status: 'Finishing…',
+      transcript: preview,
+    })
+    try {
+      if (this.cloud) {
+        const end = await this.cloud.finishAndWait()
+        if (seq !== this.finishSeq) return
+        this.cloud.close()
+        this.cloud = null
+        if (end.text) this.partial = end.text
+      } else {
+        if (!this.sessionReady) {
+          const audio = concatPcm(this.chunks)
+          if (audio.length) {
+            const guess = await runtime.detect(audio, this.allowed, true)
+            if (seq !== this.finishSeq) return
+            await this.beginLanguage(this.pickLang(guess?.lang), audio)
+          }
+        }
+        if (seq !== this.finishSeq) return
+        await new Promise<void>((resolve) => {
+          const prev = runtime.onAsrMessage
+          runtime.onAsrMessage = (msg) => {
+            prev?.(msg)
+            if (msg.type === 'stopped') resolve()
+          }
+          runtime.stopSession()
+          setTimeout(resolve, 4000)
+        })
+        runtime.onAsrMessage = (msg) => this.onEngine(msg)
+      }
+    } catch {
+      /* keep whatever text already arrived */
+    }
+    if (seq !== this.finishSeq) return
+    const text = (this.partial || this.committed || preview).trim()
+    if (text) this.fieldText = appendText(this.fieldText, text)
     this.setView({
       mode: 'hidden',
       dictating: false,
       starting: false,
+      finishing: false,
       transcript: text,
       level: 0,
       status: 'Ready',
@@ -629,11 +651,16 @@ export class DictationController {
     this.committed = ''
     this.partial = ''
     this.chunks = []
+    if (this.config.save_history && text) {
+      await pushHistory(text)
+      this.historyListeners.forEach((fn) => fn())
+    }
   }
 
   async cancel(): Promise<void> {
-    if (!this.view.dictating && !this.view.starting) return
+    if (!this.view.dictating && !this.view.starting && !this.view.finishing) return
     this.startSeq++
+    this.finishSeq++
     this.cloudLive = false
     this.stopMic()
     if (this.cloud) {
@@ -642,6 +669,10 @@ export class DictationController {
     } else {
       runtime.stopSession()
     }
+    const keep = this.view.finishing
+      ? (this.view.transcript || this.partial || this.committed).trim()
+      : ''
+    if (keep) this.fieldText = appendText(this.fieldText, keep)
     this.committed = ''
     this.partial = ''
     this.chunks = []
@@ -649,7 +680,8 @@ export class DictationController {
       mode: 'hidden',
       dictating: false,
       starting: false,
-      transcript: '',
+      finishing: false,
+      transcript: keep,
       level: 0,
       status: 'Ready',
     })
@@ -662,7 +694,7 @@ export class DictationController {
 
   private onEngine(msg: Record<string, unknown>) {
     if (msg.type === 'error') {
-      this.setView({ mode: 'error', status: String(msg.text ?? 'Recognition error'), dictating: false, starting: false })
+      this.setView({ mode: 'error', status: String(msg.text ?? 'Recognition error'), dictating: false, starting: false, finishing: false })
       this.stopMic()
       return
     }

@@ -26,9 +26,13 @@ export function HistoryPage() {
 
   async function copyEntry() {
     if (!entry) return
-    await navigator.clipboard.writeText(entry.text)
     setCopied(true)
     setTimeout(() => setCopied(false), 1200)
+    try {
+      await navigator.clipboard.writeText(entry.text)
+    } catch {
+      setCopied(false)
+    }
   }
 
   function insertEntry() {

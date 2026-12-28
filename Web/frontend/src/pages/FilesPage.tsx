@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Copy, Upload } from 'lucide-react'
+import { Copy, LoaderCircle, Upload } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
 import { transcribeAudioFile } from '../engine/files'
 import { AUDIO_ACCEPT } from '../lib/audio'
@@ -32,6 +32,8 @@ export function FilesPage() {
     }
     setBusy(true)
     setResults([])
+    setStatus(list.length > 1 ? `Transcribing ${list.length} files…` : `Transcribing ${list[0].name}…`)
+    setProgress(null)
     const next: FileResult[] = []
     try {
       for (const file of list) {
@@ -57,9 +59,13 @@ export function FilesPage() {
 
   async function copyTranscript() {
     if (!transcript) return
-    await navigator.clipboard.writeText(transcript)
     setCopied(true)
     setTimeout(() => setCopied(false), 1200)
+    try {
+      await navigator.clipboard.writeText(transcript)
+    } catch {
+      setCopied(false)
+    }
   }
 
   return (
@@ -97,7 +103,14 @@ export function FilesPage() {
           onClick={() => inputRef.current?.click()}
           className="mt-4 rounded-xl bg-[var(--tc-accent)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 dark:text-[#003258]"
         >
-          Choose files
+          {busy ? (
+            <span className="inline-flex items-center gap-2">
+              <LoaderCircle className="h-4 w-4 tc-spin" />
+              Transcribing…
+            </span>
+          ) : (
+            'Choose files'
+          )}
         </button>
         <input
           ref={inputRef}
