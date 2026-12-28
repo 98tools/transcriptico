@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { Trash } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
 import {
   deleteAllStoredModels,
@@ -111,19 +111,19 @@ export function ModelsPanel() {
         onClick={() => void removeOne(name)}
         aria-label={`Delete ${modelLabel(name)}`}
         title="Delete"
-        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#c23b2b] hover:bg-[#c23b2b]/10 disabled:opacity-50 dark:text-[#f07167] dark:hover:bg-[#f07167]/10"
+        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tc-danger)] hover:bg-[var(--tc-danger)]/10 disabled:opacity-50"
       >
-        <Trash2 className="h-4 w-4" aria-hidden="true" />
+        <Trash className="h-4 w-4" aria-hidden="true" />
       </button>
     )
   }
 
   return (
-    <section className="mt-4 rounded-[10px] border border-[#e4e3df] bg-white px-4 py-3 dark:border-[#2e2e2b] dark:bg-[#1e1e1c]">
+    <section className="mt-4 rounded-2xl border border-[var(--tc-border)] bg-[var(--tc-surface)] px-4 py-3 shadow-sm">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="m-0 text-[13px] font-medium">Models on this device</p>
         <div className="flex flex-wrap items-center gap-2">
-          <p className="m-0 text-[12px] text-[#6b6b66] dark:text-[#a3a39d]">
+          <p className="m-0 text-[12px] text-[var(--tc-muted)]">
             {downloading ? `Downloading ${modelLabel(current)}` : `${stored.length} file${stored.length === 1 ? '' : 's'} stored`}
           </p>
           {missingNeeded && !downloading && (
@@ -131,7 +131,7 @@ export function ModelsPanel() {
               type="button"
               disabled={busy}
               onClick={() => void downloadMissing()}
-              className="rounded-md border border-[#2f6fde] px-2 py-0.5 text-[12px] text-[#2f6fde] disabled:opacity-50 dark:border-[#6b9cf0] dark:text-[#6b9cf0]"
+              className="rounded-md border border-[var(--tc-accent)] px-2 py-0.5 text-[12px] text-[var(--tc-accent)] disabled:opacity-50"
             >
               Download missing
             </button>
@@ -141,7 +141,7 @@ export function ModelsPanel() {
               type="button"
               disabled={locked}
               onClick={() => void removeAll()}
-              className="rounded-md border border-[#e4e3df] px-2 py-0.5 text-[12px] text-[#6b6b66] disabled:opacity-50 dark:border-[#2e2e2b] dark:text-[#a3a39d]"
+              className="rounded-md border border-[var(--tc-border)] px-2 py-0.5 text-[12px] text-[var(--tc-muted)] disabled:opacity-50"
             >
               Delete all
             </button>
@@ -159,10 +159,10 @@ export function ModelsPanel() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
                 <span>
                   {modelLabel(name)}
-                  <span className="ml-2 text-[12px] text-[#6b6b66] dark:text-[#a3a39d]">{name}</span>
+                  <span className="ml-2 text-[12px] text-[var(--tc-muted)]">{name}</span>
                 </span>
                 <span className="flex items-center gap-2">
-                  <span className={ready ? 'text-[#1d6f9c] dark:text-[#6b9cf0]' : 'text-[#6b6b66] dark:text-[#a3a39d]'}>
+                  <span className={ready ? 'text-[var(--tc-ok)]' : 'text-[var(--tc-muted)]'}>
                     {isCurrent
                       ? `${formatMb(download.got)}${download.total ? ` / ${formatMb(download.total)}` : ''}`
                       : ready
@@ -183,17 +183,17 @@ export function ModelsPanel() {
       </ul>
 
       {extra.length > 0 && (
-        <div className="mt-3 border-t border-[#e4e3df] pt-2 dark:border-[#2e2e2b]">
-          <p className="m-0 text-[12px] text-[#6b6b66] dark:text-[#a3a39d]">Also stored</p>
+        <div className="mt-3 border-t border-[var(--tc-border)] pt-2">
+          <p className="m-0 text-[12px] text-[var(--tc-muted)]">Also stored</p>
           <ul className="mt-1 grid gap-1 p-0">
             {extra.map((item) => (
               <li key={item.name} className="flex flex-wrap items-center justify-between gap-2 text-[13px] list-none">
                 <span>
                   {modelLabel(item.name)}
-                  <span className="ml-2 text-[12px] text-[#6b6b66] dark:text-[#a3a39d]">{item.name}</span>
+                  <span className="ml-2 text-[12px] text-[var(--tc-muted)]">{item.name}</span>
                 </span>
                 <span className="flex items-center gap-2">
-                  <span className="text-[#1d6f9c] dark:text-[#6b9cf0]">On device · {formatMb(item.bytes)}</span>
+                  <span className="text-[var(--tc-ok)]">On device · {formatMb(item.bytes)}</span>
                   {deleteButton(item.name)}
                 </span>
               </li>
@@ -202,7 +202,7 @@ export function ModelsPanel() {
         </div>
       )}
 
-      {error ? <p className="mt-2 mb-0 text-[12px] text-[#c23b2b]">{error}</p> : null}
+      {error ? <p className="mt-2 mb-0 text-[12px] text-[var(--tc-danger)]">{error}</p> : null}
     </section>
   )
 }

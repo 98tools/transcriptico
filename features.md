@@ -362,7 +362,7 @@ Present on Android and iOS.
 Present.
 
 - The web app keeps the same recognition, languages, language correction, settings, downloads, and optional history. The layout is a browser workspace with Dictate, Files, History, and Settings.
-- Recognition can run in the browser with TinyASR WebAssembly, on Cloud, or in **Hybrid**. The user chooses **Local**, **Hybrid**, or **Cloud**. Local is the default. Local models download into the browser. Cloud sends audio to recognition in the cloud. Hybrid starts on Cloud immediately and switches to on-device recognition once the local models are ready.
+- Recognition can run in the browser with TinyASR WebAssembly, on Cloud, or in **Hybrid**. The user chooses **Cloud**, **Hybrid**, or **Local**. Cloud is the default. Local models download into the browser. Cloud sends audio to recognition in the cloud. Hybrid starts on Cloud immediately and switches to on-device recognition once the local models are ready.
 - Cloud is either this web backend on Cloudflare (`TRANSCRIPTICO_CLOUD_BACKEND=cf`) or the self-hosted transcriptico server (`TRANSCRIPTICO_CLOUD_BACKEND=server`). GitLab CI supplies that value from project variables.
 - First launch in Local downloads the shared models and only the packs for the preferred languages. Saving Settings downloads only newly selected packs that are missing. The web app does not download every language pack. Cloud does not download browser models. Hybrid downloads browser models in the background during dictation.
 - The reachable dictate control is the **Dictate** button. The same button finishes an active dictation. **Esc** cancels dictation. **Done**, **Cancel**, and **Copy** stay available while dictation is running.
