@@ -2,7 +2,7 @@
 
 Browser speech-to-text for 98tools. The recognition stack matches the other transcriptico apps: Telegram TinyASR, tinylid, Silero VAD, and tinypar. The user can choose **Local** (models in the browser), **Cloud**, or **Hybrid** (Cloud until local models are ready). Local is the default.
 
-Cloud is either this Cloudflare Worker (`TRANSCRIPTICO_CLOUD_BACKEND=cf`, the GitLab default) or the self-hosted transcriptico server (`TRANSCRIPTICO_CLOUD_BACKEND=server`).
+Cloud is either this Cloudflare Worker (`TRANSCRIPTICO_CLOUD_BACKEND=cf`) or the self-hosted transcriptico server (`TRANSCRIPTICO_CLOUD_BACKEND=server`). GitLab CI reads `TRANSCRIPTICO_CLOUD_BACKEND_DEV` / `TRANSCRIPTICO_CLOUD_BACKEND_MAIN` from project variables.
 
 ## Services
 

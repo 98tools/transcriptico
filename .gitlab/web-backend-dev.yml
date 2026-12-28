@@ -15,18 +15,14 @@ deploy_transcriptico_backend_dev:
     - apt-get update && apt-get install -y jq
     - export CLOUDFLARE_API_TOKEN="$CLOUDFLARE_API_TOKEN_DEV"
     - export CLOUDFLARE_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID_DEV"
-    - export TRANSCRIPTICO_CLOUD_BACKEND="${TRANSCRIPTICO_CLOUD_BACKEND:-cf}"
   script:
     - npm install
     - npm install -g wrangler
-    - wrangler r2 bucket create transcriptico-models || true
     - |
       jq '.account_id = $ENV.CLOUDFLARE_ACCOUNT_ID
       | .vars.ALLOWED_ORIGINS = $ENV.ALLOWED_ORIGINS_DEV
-      | .vars.TRANSCRIPTICO_CLOUD_BACKEND = $ENV.TRANSCRIPTICO_CLOUD_BACKEND' \
+      | .vars.TRANSCRIPTICO_CLOUD_BACKEND = $ENV.TRANSCRIPTICO_CLOUD_BACKEND_DEV
+      | .r2_buckets[0].bucket_name = $ENV.TRANSCRIPTICO_R2_BUCKET_NAME_DEV' \
       wrangler.jsonc > wrangler.local.jsonc
-    - |
-      if [ -n "$TRANSCRIPTICO_CF_SECRET" ]; then
-        printf '%s' "$TRANSCRIPTICO_CF_SECRET" | wrangler secret put TRANSCRIPTICO_CF_SECRET --config wrangler.local.jsonc --name "$THIS_APP_NAME_BE"
-      fi
     - wrangler deploy --config wrangler.local.jsonc --name $THIS_APP_NAME_BE
+    - echo "$TRANSCRIPTICO_CF_SECRET_DEV" | wrangler secret put TRANSCRIPTICO_CF_SECRET --config wrangler.local.jsonc --name $THIS_APP_NAME_BE
