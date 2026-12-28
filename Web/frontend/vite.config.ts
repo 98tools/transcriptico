@@ -60,6 +60,7 @@ export default defineConfig(() => {
         '/ms/transcriptico': {
           target: 'http://localhost:9852',
           changeOrigin: true,
+          ws: true,
         },
       },
       watch: {
@@ -98,6 +99,7 @@ export default defineConfig(() => {
         '/ms/transcriptico': {
           target: 'http://localhost:9852',
           changeOrigin: true,
+          ws: true,
         },
       },
     },

@@ -86,3 +86,15 @@ export const MODEL_FILES = [
   ...SHARED_FILES,
   ...PACKS.map((pack) => `${pack}.tzf.gz`),
 ]
+
+export function packForLang(code: string): string | undefined {
+  return LANGUAGES.find((lang) => lang.code === code)?.pack
+}
+
+export function modelFileForPack(pack: string): string {
+  return `${pack}.tzf.gz`
+}
+
+export function allowedModelFile(name: string): boolean {
+  return MODEL_FILES.includes(name)
+}

@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { signToken, ticketSecret } from '../asr/auth'
+import { cloudBackend } from '../lib/cloud'
 import { HttpError } from '../middleware/error'
 import type { Bindings } from '../types'
 
@@ -27,6 +29,14 @@ function requireServer(env: Bindings): { apiBase: string; publicUrl: string; api
 export const serverRoutes = new Hono<{ Bindings: Bindings }>()
 
 serverRoutes.get('/health', async (c) => {
+  if (cloudBackend(c.env) === 'cf') {
+    return c.json({
+      ok: true,
+      ready: !!c.env.ASR_SHARD,
+      backend: 'cf',
+      server_url: '/ms/transcriptico',
+    })
+  }
   const server = requireServer(c.env)
   let res: Response
   try {
@@ -39,11 +49,26 @@ serverRoutes.get('/health', async (c) => {
   return c.json({
     ok: !!data.ok,
     ready: !!data.ready,
+    backend: 'server',
     server_url: server.publicUrl,
   })
 })
 
 serverRoutes.post('/session', async (c) => {
+  if (cloudBackend(c.env) === 'cf') {
+    if (!c.env.ASR_SHARD) {
+      throw new HttpError(503, 'Cloudflare recognition is not configured on this server.')
+    }
+    const ticket = await signToken(ticketSecret(c.env), 60, { role: 'ws' })
+    const expires = new Date(Date.now() + 60 * 1000).toISOString()
+    return c.json({
+      token: ticket,
+      expires_at: expires,
+      backend: 'cf',
+      server_url: '/ms/transcriptico',
+      ws_path: '/ms/transcriptico/api/v1/asr/ws',
+    })
+  }
   const server = requireServer(c.env)
   const body = (await c.req.json().catch(() => ({}))) as { language?: string }
   let res: Response
@@ -61,11 +86,12 @@ serverRoutes.post('/session', async (c) => {
   }
   const data = (await res.json().catch(() => ({}))) as { token?: string; expires_at?: string; error?: string }
   if (!res.ok || !data.token) {
-    throw new HttpError(res.status === 401 ? 502 : 502, data.error || 'Could not create a server session.')
+    throw new HttpError(502, data.error || 'Could not create a server session.')
   }
   return c.json({
     token: data.token,
     expires_at: data.expires_at,
+    backend: 'server',
     server_url: server.publicUrl,
   })
 })

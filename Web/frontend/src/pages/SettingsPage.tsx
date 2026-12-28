@@ -75,7 +75,7 @@ export function SettingsPage() {
     })
     setConfig(next)
     if (next.engine === 'cloud') {
-      setStatus('Using the transcriptico server. Browser models are not needed.')
+      setStatus('Using cloud recognition. Browser models are not needed.')
       await controller?.boot()
       return
     }
@@ -118,7 +118,7 @@ export function SettingsPage() {
           <span className="block">{lang.name}</span>
           <span className="text-xs text-zinc-400">{lang.code}</span>
         </span>
-        {engine === 'local' && (
+        {engine !== 'cloud' && (
           <span className={`text-xs ${readyMap[lang.pack] ? 'text-[#1d6f9c]' : 'text-zinc-500'}`}>
             {readyMap[lang.pack] ? 'On device' : 'Not downloaded'}
           </span>
@@ -130,13 +130,13 @@ export function SettingsPage() {
   return (
     <div className="grid gap-5">
       <p className="text-sm text-zinc-500">
-        Choose whether recognition runs in this browser or on the transcriptico server.
+        Choose whether recognition runs in this browser, on the cloud, or hybrid (cloud until local models are ready).
       </p>
 
       <section className="grid gap-2">
         <p className="font-medium">Recognition</p>
         <div className="inline-flex overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-700">
-          {(['local', 'cloud'] as const).map((mode) => (
+          {(['local', 'hybrid', 'cloud'] as const).map((mode) => (
             <button
               key={mode}
               type="button"
@@ -148,14 +148,16 @@ export function SettingsPage() {
                 engine === mode ? 'bg-[#2b8ec4] text-white' : 'bg-white dark:bg-zinc-950'
               }`}
             >
-              {mode === 'local' ? 'Local' : 'Cloud'}
+              {mode === 'local' ? 'Local' : mode === 'hybrid' ? 'Hybrid' : 'Cloud'}
             </button>
           ))}
         </div>
         <p className="text-sm text-zinc-500">
           {engine === 'cloud'
-            ? 'Audio is sent to the transcriptico server. Browser models are not downloaded.'
-            : 'Recognition stays in this browser. Only the selected language packs are downloaded.'}
+            ? 'Audio is sent to cloud recognition. Browser models are not downloaded.'
+            : engine === 'hybrid'
+              ? 'Dictation starts in the cloud while this browser downloads models, then switches to on-device recognition.'
+              : 'Recognition stays in this browser. Only the selected language packs are downloaded.'}
         </p>
       </section>
 
@@ -219,7 +221,7 @@ export function SettingsPage() {
         </label>
       </section>
 
-      {engine === 'local' && (
+      {engine !== 'cloud' && (
         <p className="text-sm text-zinc-500">Stored packs: {stored.length ? stored.join(', ') : 'none yet'}.</p>
       )}
 

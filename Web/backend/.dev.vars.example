@@ -1,0 +1,5 @@
+# Used to sign short-lived Cloudflare WebSocket tickets.
+TRANSCRIPTICO_CF_SECRET=change-me-to-a-long-random-value
+
+# Only needed when TRANSCRIPTICO_CLOUD_BACKEND=server
+# TRANSCRIPTICO_SERVER_API_KEY=

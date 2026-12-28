@@ -1,5 +1,12 @@
 import { Hono } from 'hono'
+import { cloudBackend } from '../lib/cloud'
+import type { Bindings } from '../types'
 
-export const healthRoutes = new Hono().get('/', (c) =>
-  c.json({ ok: true, service: 'transcriptico-ms', recognition: 'browser' }),
+export const healthRoutes = new Hono<{ Bindings: Bindings }>().get('/', (c) =>
+  c.json({
+    ok: true,
+    service: 'transcriptico-ms',
+    recognition: 'browser',
+    cloud_backend: cloudBackend(c.env),
+  }),
 )

@@ -38,7 +38,7 @@ export function FilesPage() {
         const result = await transcribeAudioFile(file, config.preferred_languages, (update) => {
           setStatus(update.status)
           setProgress(update.progress)
-        })
+        }, { engine: config.engine === 'cloud' ? 'cloud' : 'local', language: config.language })
         next.push({ name: file.name, text: result.text, language: result.language })
         setResults([...next])
         if (config.save_history && result.text) {
@@ -67,7 +67,7 @@ export function FilesPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Files</h1>
         <p className="mt-1 text-sm text-zinc-500">
-          Transcribe one or more recordings on this device. The browser decoder handles WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, WebM, and other common formats.
+          Transcribe one or more recordings. Recognition follows the Local, Hybrid, or Cloud choice in Settings. The browser decoder handles WAV, MP3, M4A, AAC, OGG, OPUS, FLAC, WebM, and other common formats.
         </p>
       </div>
 

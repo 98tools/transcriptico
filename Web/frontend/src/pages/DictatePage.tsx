@@ -35,7 +35,7 @@ export function DictatePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [controller, dictating])
 
-  async function chooseEngine(engine: 'local' | 'cloud') {
+  async function chooseEngine(engine: 'local' | 'cloud' | 'hybrid') {
     if (engine === config.engine) return
     const next = await saveConfig({ ...config, engine })
     setConfig(next)
@@ -60,7 +60,7 @@ export function DictatePage() {
     const list = Array.from(files)
     if (!list.length || busy || dictating) return
     if (!ready) {
-      setFileStatus(config.engine === 'cloud' ? 'The transcriptico server is still preparing.' : 'The speech models are still preparing.')
+      setFileStatus(config.engine === 'cloud' ? 'Cloud recognition is still preparing.' : 'The speech models are still preparing.')
       return
     }
     setBusy(true)
@@ -115,7 +115,7 @@ export function DictatePage() {
     >
       <div className="mt-[18px] mb-3 flex flex-wrap items-center gap-2.5">
         <div className="inline-flex overflow-hidden rounded-lg border border-[#e4e3df] dark:border-[#2e2e2b]">
-          {(['local', 'cloud'] as const).map((engine) => (
+          {(['local', 'hybrid', 'cloud'] as const).map((engine) => (
             <button
               key={engine}
               type="button"
@@ -127,7 +127,7 @@ export function DictatePage() {
                   : 'bg-white text-[#1c1c1a] dark:bg-[#1e1e1c] dark:text-[#ececea]'
               }`}
             >
-              {engine === 'local' ? 'Local' : 'Cloud'}
+              {engine === 'local' ? 'Local' : engine === 'hybrid' ? 'Hybrid' : 'Cloud'}
             </button>
           ))}
         </div>
@@ -224,7 +224,7 @@ export function DictatePage() {
         }}
       />
 
-      {config.engine === 'local' && <ModelsPanel />}
+      {config.engine !== 'cloud' && <ModelsPanel />}
     </div>
   )
 }

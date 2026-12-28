@@ -1,6 +1,8 @@
 # transcriptico Web
 
-Browser speech-to-text for 98tools. The recognition stack matches the other transcriptico apps: Telegram TinyASR, tinylid, Silero VAD, and tinypar. The user can choose **Local** (models in the browser) or **Cloud** (the transcriptico server). Local is the default.
+Browser speech-to-text for 98tools. The recognition stack matches the other transcriptico apps: Telegram TinyASR, tinylid, Silero VAD, and tinypar. The user can choose **Local** (models in the browser), **Cloud**, or **Hybrid** (Cloud until local models are ready). Local is the default.
+
+Cloud is either this Cloudflare Worker (`TRANSCRIPTICO_CLOUD_BACKEND=cf`, the GitLab default) or the self-hosted transcriptico server (`TRANSCRIPTICO_CLOUD_BACKEND=server`).
 
 ## Services
 
@@ -9,10 +11,17 @@ Browser speech-to-text for 98tools. The recognition stack matches the other tran
 | transcriptico-mf (UI) | 9851 | `./frontend` |
 | transcriptico-ms (API) | 9852 | `./backend` |
 
-The Hono microservice serves health, the language catalog, an optional model-file proxy, and Cloud session tokens. It does not run recognition. The server API key stays on this backend.
+The Hono microservice serves health, the language catalog, a model-file proxy, Cloudflare ASR WebSockets, and (when configured) Cloud session tokens for the transcriptico server.
 
-Cloud needs these backend variables:
+Cloud on Cloudflare (`cf`):
 
+- `TRANSCRIPTICO_CLOUD_BACKEND=cf`
+- `TRANSCRIPTICO_CF_SECRET` — signs short-lived WebSocket tickets (see `backend/.dev.vars.example`)
+- R2 bucket `transcriptico-models` caches Hugging Face packs for the Durable Objects
+
+Cloud on the transcriptico server (`server`):
+
+- `TRANSCRIPTICO_CLOUD_BACKEND=server`
 - `TRANSCRIPTICO_SERVER_URL` — server address used by the microservice, for example `http://127.0.0.1:9853`
 - `TRANSCRIPTICO_SERVER_PUBLIC_URL` — address the browser uses, for example `http://127.0.0.1:9853` or `/ms/transcriptico-server`
 - `TRANSCRIPTICO_SERVER_API_KEY` — API key created on the server admin page
@@ -43,7 +52,7 @@ Or start both from `Web/`:
 ./run-all.sh
 ```
 
-First launch downloads the shared models and only the packs for the selected languages. English is the default.
+First launch in Local downloads the shared models and only the packs for the selected languages. English is the default. Hybrid and Cloud do not block on browser model downloads.
 
 ## Storage
 

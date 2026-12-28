@@ -1,6 +1,8 @@
+import type { EngineMode } from '../lib/app-config'
 import { decodeToMono16k } from '../lib/audio'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, packReady } from '../lib/models'
+import { cloudBackend, transcribeOnCf } from './cloud'
 import { runtime } from './runtime'
 import { transcribeOnServer } from './server'
 import { joinWords, type AsrWord } from './text'
@@ -10,11 +12,38 @@ export type FileProgress = {
   progress: number | null
 }
 
+async function transcribeOnCloud(
+  file: File,
+  preferred: string[],
+  onProgress: (progress: FileProgress) => void,
+  language: string,
+): Promise<{ text: string; language: string }> {
+  const backend = await cloudBackend()
+  if (backend === 'server') {
+    onProgress({ status: `Sending ${file.name} to the server…`, progress: null })
+    const result = await transcribeOnServer(file, language)
+    return {
+      text: result.text.trim(),
+      language: languageName(result.language || language),
+    }
+  }
+  onProgress({ status: `Decoding ${file.name}…`, progress: null })
+  const pcm = await decodeToMono16k(await file.arrayBuffer())
+  onProgress({ status: `Transcribing ${file.name} on Cloudflare…`, progress: null })
+  const result = await transcribeOnCf(pcm, language, preferred, (status) => {
+    onProgress({ status, progress: null })
+  })
+  return {
+    text: result.text.trim(),
+    language: languageName(result.language || language),
+  }
+}
+
 export async function transcribeAudioFile(
   file: File,
   preferred: string[],
   onProgress: (progress: FileProgress) => void,
-  options?: { engine?: 'local' | 'cloud'; language?: string },
+  options?: { engine?: EngineMode; language?: string },
 ): Promise<{ text: string; language: string }> {
   if (options?.engine === 'cloud') {
     const language = options.language && options.language !== 'auto'
@@ -22,12 +51,7 @@ export async function transcribeAudioFile(
       : preferred.length === 1
         ? preferred[0]
         : 'auto'
-    onProgress({ status: `Sending ${file.name} to the server…`, progress: null })
-    const result = await transcribeOnServer(file, language)
-    return {
-      text: result.text.trim(),
-      language: languageName(result.language || language),
-    }
+    return transcribeOnCloud(file, preferred, onProgress, language)
   }
   onProgress({ status: `Decoding ${file.name}…`, progress: null })
   const pcm = await decodeToMono16k(await file.arrayBuffer())

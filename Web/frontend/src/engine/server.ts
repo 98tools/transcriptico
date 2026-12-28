@@ -41,11 +41,24 @@ export function floatToPcm16(pcm: Float32Array): ArrayBuffer {
   return out.buffer
 }
 
-export async function fetchServerHealth(): Promise<{ ok: boolean; ready: boolean }> {
+export async function fetchServerHealth(): Promise<{
+  ok: boolean
+  ready: boolean
+  backend?: 'cf' | 'server'
+}> {
   const res = await fetch(`${API_BASE}/api/v1/server/health`)
-  const data = (await res.json().catch(() => null)) as { ok?: boolean; ready?: boolean; error?: string } | null
-  if (!res.ok || !data) throw new Error(data?.error || 'The transcriptico server is not reachable.')
-  return { ok: !!data.ok, ready: !!data.ready }
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean
+    ready?: boolean
+    backend?: string
+    error?: string
+  } | null
+  if (!res.ok || !data) throw new Error(data?.error || 'Cloud recognition is not reachable.')
+  return {
+    ok: !!data.ok,
+    ready: !!data.ready,
+    backend: data.backend === 'server' ? 'server' : 'cf',
+  }
 }
 
 export async function mintServerSession(language?: string): Promise<ServerSession> {

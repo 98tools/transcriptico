@@ -1,11 +1,12 @@
 import type { Config } from '../lib/app-config'
-import { isCloudEngine, preferredLabel } from '../lib/app-config'
+import { isCloudEngine, preferredLabel, usesCloud } from '../lib/app-config'
 import { concatPcm, openMic, rms, type MicHandle } from '../lib/audio'
 import { pushHistory } from '../lib/history'
 import { languageName, normalizeLang, packForLang } from '../lib/languages'
 import { downloadedLanguages, downloadAndUnpack, needsSetup, packReady } from '../lib/models'
+import { isCfSession, startCloudSession, type AnyCloudSession } from './cloud'
 import { runtime } from './runtime'
-import { fetchServerHealth, ServerLiveSession, type ServerLiveEvent } from './server'
+import { fetchServerHealth, type ServerLiveEvent } from './server'
 import { appendText, joinWords, type SessionEvent } from './text'
 
 export type DictationView = {
@@ -62,7 +63,8 @@ export class DictationController {
   private detecting = false
   private lastLevelEmit = 0
   private fileWaiters: Array<(msg: Record<string, unknown>) => void> = []
-  private cloud: ServerLiveSession | null = null
+  private cloud: AnyCloudSession | null = null
+  private usingLocal = false
 
   constructor(config: Config) {
     this.config = config
@@ -136,7 +138,8 @@ export class DictationController {
 
   async boot(): Promise<void> {
     this.refreshLangs()
-    if (isCloudEngine(this.config)) {
+    this.usingLocal = this.config.engine === 'local'
+    if (isCloudEngine(this.config) || this.config.engine === 'hybrid') {
       await this.bootCloud()
       return
     }
@@ -183,14 +186,14 @@ export class DictationController {
   private async bootCloud(): Promise<void> {
     this.setView({
       mode: 'setup',
-      status: 'Connecting to the transcriptico server…',
+      status: 'Connecting to cloud recognition…',
       ready: false,
       progress: null,
       progressLabel: '',
     })
     try {
       const health = await fetchServerHealth()
-      if (!health.ready) throw new Error('The transcriptico server is still preparing models.')
+      if (!health.ready) throw new Error('Cloud recognition is still preparing.')
       this.setView({
         mode: 'hidden',
         status: 'Ready',
@@ -210,7 +213,7 @@ export class DictationController {
 
   async afterModelsChanged(): Promise<void> {
     if (this.view.dictating) await this.cancel()
-    if (isCloudEngine(this.config)) {
+    if (isCloudEngine(this.config) || this.config.engine === 'hybrid') {
       await this.boot()
       return
     }
@@ -243,10 +246,11 @@ export class DictationController {
     this.sessionReady = false
     this.speechSeen = false
     this.detectAny = this.view.idleLang === 'auto'
+    this.usingLocal = this.config.engine === 'local'
     this.allowed =
       this.view.idleLang !== 'auto'
         ? [this.view.idleLang]
-        : isCloudEngine(this.config)
+        : usesCloud(this.config)
           ? this.config.preferred_languages
           : await downloadedLanguages()
     if (this.allowed.length === 0) {
@@ -266,8 +270,11 @@ export class DictationController {
       language: this.sessionLang === 'auto' ? 'Detecting…' : languageName(this.sessionLang),
     })
     try {
-      if (isCloudEngine(this.config)) {
+      if (usesCloud(this.config)) {
         await this.startCloud(this.sessionLang)
+        if (this.config.engine === 'hybrid') {
+          void this.prepareLocalThenSwitch()
+        }
       } else if (this.sessionLang !== 'auto') {
         await this.beginLanguage(this.sessionLang)
       }
@@ -287,18 +294,86 @@ export class DictationController {
 
   private async startCloud(language: string) {
     this.cloud?.cancel()
-    const session = new ServerLiveSession()
+    const auto = language === 'auto'
+    const session = await startCloudSession({
+      language,
+      languages: this.detectAny ? [] : this.allowed,
+      auto,
+    })
     session.onEvent = (event) => this.onCloudEvent(event)
+    if (isCfSession(session)) {
+      session.onAsrEvents = (events) => {
+        if (!this.usingLocal) this.applyEvents(events)
+      }
+    }
     this.cloud = session
-    await session.start(language)
     this.sessionReady = true
+  }
+
+  private async prepareLocalThenSwitch(): Promise<void> {
+    try {
+      const { ensureModels, neededPacks } = await import('../lib/models')
+      const packs = neededPacks(this.config.preferred_languages)
+      this.setView({
+        status: this.view.status || `Downloading ${packs.join(', ')} for local recognition…`,
+      })
+      await ensureModels(
+        this.config.preferred_languages,
+        (progress) => {
+          if (this.usingLocal || !this.view.dictating) return
+          const total = progress.total ?? 0
+          this.setView({
+            progress: total > 0 ? progress.got / total : null,
+            progressLabel: `${(progress.got / 1e6).toFixed(1)} / ${total > 0 ? (total / 1e6).toFixed(1) : '?'} MB`,
+            status: `Downloading ${progress.label}`,
+          })
+        },
+        (status) => {
+          if (!this.usingLocal && this.view.dictating) this.setView({ status })
+        },
+      )
+      if (!this.view.dictating || this.config.engine !== 'hybrid') return
+      await runtime.boot((status) => {
+        if (!this.usingLocal && this.view.dictating) this.setView({ status })
+      })
+      const first = this.sessionLang !== 'auto' ? this.sessionLang : this.config.preferred_languages[0] ?? 'en'
+      await runtime.ensureLang(first)
+      if (!this.view.dictating || this.config.engine !== 'hybrid' || this.usingLocal) return
+      await this.switchToLocal()
+    } catch (err) {
+      if (this.view.dictating) {
+        this.setView({
+          status: err instanceof Error ? err.message : String(err),
+          progress: null,
+          progressLabel: '',
+        })
+      }
+    }
+  }
+
+  private async switchToLocal(): Promise<void> {
+    if (this.usingLocal || !this.view.dictating) return
+    this.usingLocal = true
+    const cloud = this.cloud
+    this.cloud = null
+    cloud?.close()
+    this.committed = ''
+    this.partial = ''
+    const audio = concatPcm(this.chunks)
+    this.setView({ progress: null, progressLabel: '', status: 'Listening on this device' })
+    if (this.sessionLang === 'auto') {
+      this.sessionReady = false
+      if (audio.length) await this.maybeDetect()
+      return
+    }
+    await this.beginLanguage(this.sessionLang, audio.length ? audio : undefined)
   }
 
   private onCloudEvent(event: ServerLiveEvent) {
     if (event.type === 'error') {
       this.setView({
         mode: 'error',
-        status: event.message || 'Server recognition error',
+        status: event.message || 'Cloud recognition error',
         dictating: false,
       })
       this.stopMic()
@@ -418,7 +493,7 @@ export class DictationController {
     this.setView({ status: `Switching to ${languageName(lang)}…` })
     this.committed = ''
     this.partial = ''
-    if (isCloudEngine(this.config)) {
+    if (usesCloud(this.config) && !this.usingLocal) {
       this.sessionLang = lang
       await this.startCloud(lang)
       this.setView({ languageCode: lang, language: languageName(lang), status: 'Listening…' })
@@ -431,7 +506,7 @@ export class DictationController {
   async detectAnyLanguage(): Promise<void> {
     if (!this.view.dictating) return
     this.detectAny = true
-    if (isCloudEngine(this.config)) {
+    if (usesCloud(this.config) && !this.usingLocal) {
       this.sessionLang = 'auto'
       this.setView({ detectAny: true, status: 'Detecting language…', language: 'Detecting…', languageCode: '' })
       await this.startCloud('auto')
