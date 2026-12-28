@@ -7,6 +7,7 @@ use ksni::{MenuItem, Tray};
 #[derive(Clone, Debug)]
 pub enum TrayCmd {
     Dictate,
+    Live,
     Settings,
     History,
     DownloadAll,
@@ -75,6 +76,17 @@ impl Tray for AppTray {
                     let tx = tx.clone();
                     move |_| {
                         let _ = tx.send(TrayCmd::Dictate);
+                    }
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Live transcription".into(),
+                activate: Box::new({
+                    let tx = tx.clone();
+                    move |_| {
+                        let _ = tx.send(TrayCmd::Live);
                     }
                 }),
                 ..Default::default()

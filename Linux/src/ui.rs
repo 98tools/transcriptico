@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{AudioSource, Config};
 use crate::history::{self, HistoryEntry};
 use crate::models::{self, LANGUAGES};
 use crate::theme::Theme;
@@ -26,6 +26,7 @@ pub struct OverlayState {
     pub lang_menu_open: bool,
     pub lang_menu_scroll: i32,
     pub follow_focus: bool,
+    pub live: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -43,6 +44,7 @@ impl OverlayState {
             lang_menu_open: false,
             lang_menu_scroll: 0,
             follow_focus: false,
+            live: false,
             transcript: String::new(),
             level: 0.0,
             progress: None,
@@ -67,6 +69,7 @@ pub struct SettingsState {
     pub follow_focus: bool,
     pub refocus_target: bool,
     pub save_history: bool,
+    pub audio_source: AudioSource,
     pub silence_seconds: f32,
 }
 
@@ -91,6 +94,7 @@ impl SettingsState {
             follow_focus: config.follow_focus,
             refocus_target: config.refocus_target,
             save_history: config.save_history,
+            audio_source: config.audio_source,
             silence_seconds: config.silence_seconds,
         }
     }
@@ -108,6 +112,7 @@ impl SettingsState {
         cfg.follow_focus = self.follow_focus;
         cfg.refocus_target = self.refocus_target;
         cfg.save_history = self.save_history;
+        cfg.audio_source = self.audio_source;
         cfg.silence_seconds = self.silence_seconds;
         cfg.normalize();
         cfg
@@ -339,6 +344,8 @@ pub fn display_text(state: &OverlayState) -> String {
             let status = state.status.trim();
             if !status.is_empty() && status != "Listening…" && status != "Ready" {
                 status.to_string()
+            } else if state.live {
+                "Listening to desktop audio…".into()
             } else {
                 "Listening…".into()
             }
@@ -639,6 +646,28 @@ fn draw_settings(ui: &mut egui::Ui, app: &mut App) {
         );
     });
     ui.checkbox(&mut app.settings.save_history, "Save dictation history");
+    ui.horizontal(|ui| {
+        ui.label("Audio source");
+        egui::ComboBox::from_id_salt("audio_source")
+            .selected_text(app.settings.audio_source.label())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(
+                    &mut app.settings.audio_source,
+                    AudioSource::Microphone,
+                    AudioSource::Microphone.label(),
+                );
+                ui.selectable_value(
+                    &mut app.settings.audio_source,
+                    AudioSource::Desktop,
+                    AudioSource::Desktop.label(),
+                );
+                ui.selectable_value(
+                    &mut app.settings.audio_source,
+                    AudioSource::Both,
+                    AudioSource::Both.label(),
+                );
+            });
+    });
     if ui.button("Open history").clicked() {
         app.send(UiCmd::History);
     }

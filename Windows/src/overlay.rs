@@ -54,6 +54,7 @@ pub struct OverlayState {
     pub lang_menu_open: bool,
     pub lang_menu_scroll: i32,
     pub follow_focus: bool,
+    pub live: bool,
     pub transcript: String,
     pub level: f32,
     pub progress: Option<f32>,
@@ -123,6 +124,7 @@ impl Overlay {
                 lang_menu_open: false,
                 lang_menu_scroll: 0,
                 follow_focus: false,
+                live: false,
                 transcript: String::new(),
                 level: 0.0,
                 progress: None,
@@ -779,7 +781,13 @@ fn display_text(state: &OverlayState) -> String {
             }
         }
         OverlayMode::Error => state.status.clone(),
-        _ => "Listening…".into(),
+        _ => {
+            if state.live {
+                "Listening to desktop audio…".into()
+            } else {
+                "Listening…".into()
+            }
+        }
     }
 }
 

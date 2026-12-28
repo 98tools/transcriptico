@@ -32,6 +32,36 @@ pub struct Config {
     /// Keep each finished or cancelled dictation so it can be copied or inserted later.
     #[serde(default)]
     pub save_history: bool,
+    /// Microphone, desktop playback, or both mixed together.
+    #[serde(default)]
+    pub audio_source: AudioSource,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioSource {
+    #[default]
+    Microphone,
+    Desktop,
+    Both,
+}
+
+impl AudioSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioSource::Microphone => "Microphone",
+            AudioSource::Desktop => "Desktop audio",
+            AudioSource::Both => "Microphone and desktop audio",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            AudioSource::Microphone => AudioSource::Desktop,
+            AudioSource::Desktop => AudioSource::Both,
+            AudioSource::Both => AudioSource::Microphone,
+        }
+    }
 }
 
 fn default_language() -> String {
@@ -52,6 +82,7 @@ impl Default for Config {
             follow_focus: false,
             refocus_target: false,
             save_history: false,
+            audio_source: AudioSource::Microphone,
         }
     }
 }

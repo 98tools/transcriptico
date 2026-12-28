@@ -15,7 +15,7 @@ mod wav;
 mod x11win;
 
 use crate::audio::start_capture;
-use crate::config::Config;
+use crate::config::{AudioSource, Config};
 use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
 use crate::hotkey::{spawn as spawn_hotkey, HotkeyEvt};
 use crate::inject::Target;
@@ -42,6 +42,7 @@ pub struct App {
     follow_focus: bool,
     refocus_target: bool,
     pub dictating: bool,
+    pub live: bool,
     ready: bool,
     last_commit_len: usize,
     pending_insert: String,
@@ -197,6 +198,7 @@ fn run_gui() {
         follow_focus: false,
         refocus_target: false,
         dictating: false,
+        live: false,
         ready: false,
         last_commit_len: 0,
         pending_insert: String::new(),
@@ -283,7 +285,7 @@ impl App {
             self.handle_ui(cmd);
         }
         self.follow_focused_box();
-        if self.dictating && !self.settings_open && !self.history_open {
+        if self.dictating && !self.live && !self.settings_open && !self.history_open {
             inject::keep_target_focused(&self.target);
         }
         self.pump_events();
@@ -303,6 +305,7 @@ impl App {
     fn handle_tray(&mut self, cmd: TrayCmd) {
         match cmd {
             TrayCmd::Dictate => self.toggle_dictate(),
+            TrayCmd::Live => self.toggle_live(),
             TrayCmd::Settings => self.open_settings(),
             TrayCmd::History => self.open_history(),
             TrayCmd::DownloadAll => {
@@ -351,11 +354,19 @@ impl App {
         if self.dictating {
             self.finish_dictate();
         } else {
-            self.start_dictate();
+            self.start_session(false);
         }
     }
 
-    fn start_dictate(&mut self) {
+    fn toggle_live(&mut self) {
+        if self.dictating {
+            self.finish_dictate();
+        } else {
+            self.start_session(true);
+        }
+    }
+
+    fn start_session(&mut self, live: bool) {
         if !self.ready {
             self.settings_open = false;
             self.history_open = false;
@@ -364,10 +375,19 @@ impl App {
             let _ = self.cmd_tx.send(EngineCmd::Prepare);
             return;
         }
-        self.target = inject::remember_target();
-        self.follow_focus = self.config.follow_focus;
-        self.refocus_target = self.config.refocus_target && !self.follow_focus;
-        self.focus_key = inject::focused_target();
+        self.live = live;
+        self.overlay.live = live;
+        if live {
+            self.target = Target::empty();
+            self.follow_focus = false;
+            self.refocus_target = false;
+            self.focus_key = None;
+        } else {
+            self.target = inject::remember_target();
+            self.follow_focus = self.config.follow_focus;
+            self.refocus_target = self.config.refocus_target && !self.follow_focus;
+            self.focus_key = inject::focused_target();
+        }
         self.pending_focus = None;
         self.dictating = true;
         self.last_commit_len = 0;
@@ -375,7 +395,11 @@ impl App {
         self.session_text.clear();
         self.settings_open = false;
         self.history_open = false;
-        self.overlay.status = "Listening…".into();
+        self.overlay.status = if live {
+            "Listening to desktop audio…".into()
+        } else {
+            "Listening…".into()
+        };
         self.overlay.transcript.clear();
         self.overlay.language = self.config.preferred_label();
         self.overlay.language_code.clear();
@@ -390,17 +414,29 @@ impl App {
         self.sel_anchor = None;
         self.sel_caret = None;
         self.overlay.show(OverlayMode::Listening);
-        if let Err(e) = inject::ensure_keyboard() {
-            self.dictating = false;
-            self.overlay.status = e;
-            self.overlay.show(OverlayMode::Error);
-            return;
+        if !live {
+            if let Err(e) = inject::ensure_keyboard() {
+                self.dictating = false;
+                self.live = false;
+                self.overlay.live = false;
+                self.overlay.status = e;
+                self.overlay.show(OverlayMode::Error);
+                return;
+            }
         }
         self.capture_running.store(true, Ordering::SeqCst);
-        match start_capture(self.audio_tx.clone(), self.capture_running.clone()) {
+        let source = if live {
+            AudioSource::Desktop
+        } else {
+            self.config.audio_source
+        };
+        match start_capture(source, self.audio_tx.clone(), self.capture_running.clone()) {
             Ok(cap) => self.capture = Some(cap),
             Err(e) => {
+                self.capture_running.store(false, Ordering::SeqCst);
                 self.dictating = false;
+                self.live = false;
+                self.overlay.live = false;
                 self.overlay.status = e;
                 self.overlay.show(OverlayMode::Error);
                 return;
@@ -408,14 +444,14 @@ impl App {
         }
         let _ = self.cmd_tx.send(EngineCmd::Start {
             preferred: self.config.preferred_languages.clone(),
-            auto_stop: self.config.auto_stop,
+            auto_stop: if live { false } else { self.config.auto_stop },
             silence_seconds: self.config.silence_seconds,
             follow_focus: self.follow_focus,
         });
     }
 
     fn follow_focused_box(&mut self) {
-        if !self.dictating {
+        if !self.dictating || self.live {
             return;
         }
         if !self.follow_focus && self.refocus_target {
@@ -539,6 +575,8 @@ impl App {
         self.capture_running.store(false, Ordering::SeqCst);
         self.capture = None;
         self.dictating = false;
+        self.live = false;
+        self.overlay.live = false;
         let _ = self.cmd_tx.send(EngineCmd::Cancel);
         self.overlay.hide();
     }
@@ -594,25 +632,33 @@ impl App {
                 }
                 EngineEvt::Commit(piece) => {
                     if !piece.is_empty() {
+                        if self.live {
+                            self.session_text.push_str(&piece);
+                        } else {
+                            self.follow_focused_box();
+                            if self.refocus_target || inject::foreground_is_ours() {
+                                inject::restore_target(&self.target);
+                            }
+                            inject::type_text(&piece);
+                            self.pending_insert.push_str(&piece);
+                            self.session_text.push_str(&piece);
+                            self.last_commit_len = self.pending_insert.len();
+                        }
+                    }
+                }
+                EngineEvt::ReplaceAll { text } => {
+                    if self.live {
+                        self.session_text = text;
+                    } else {
                         self.follow_focused_box();
                         if self.refocus_target || inject::foreground_is_ours() {
                             inject::restore_target(&self.target);
                         }
-                        inject::type_text(&piece);
-                        self.pending_insert.push_str(&piece);
-                        self.session_text.push_str(&piece);
+                        inject::replace_inserted(&self.pending_insert, &text);
+                        self.pending_insert = text.clone();
+                        self.session_text = text;
                         self.last_commit_len = self.pending_insert.len();
                     }
-                }
-                EngineEvt::ReplaceAll { text } => {
-                    self.follow_focused_box();
-                    if self.refocus_target || inject::foreground_is_ours() {
-                        inject::restore_target(&self.target);
-                    }
-                    inject::replace_inserted(&self.pending_insert, &text);
-                    self.pending_insert = text.clone();
-                    self.session_text = text;
-                    self.last_commit_len = self.pending_insert.len();
                 }
                 EngineEvt::Language { code, name } => {
                     self.overlay.language = name;
@@ -621,7 +667,7 @@ impl App {
                 EngineEvt::Finished { text } => {
                     self.capture_running.store(false, Ordering::SeqCst);
                     self.capture = None;
-                    if self.pending_insert.trim().is_empty() && !text.trim().is_empty() {
+                    if !self.live && self.pending_insert.trim().is_empty() && !text.trim().is_empty() {
                         self.follow_focused_box();
                         if self.refocus_target || inject::foreground_is_ours() {
                             inject::restore_target(&self.target);
@@ -631,11 +677,15 @@ impl App {
                     }
                     self.remember_history(text.trim());
                     self.dictating = false;
+                    self.live = false;
+                    self.overlay.live = false;
                     self.overlay.hide();
                 }
                 EngineEvt::Cancelled => {
                     self.remember_history("");
                     self.dictating = false;
+                    self.live = false;
+                    self.overlay.live = false;
                     self.overlay.hide();
                 }
                 EngineEvt::Error(e) => {
@@ -643,6 +693,8 @@ impl App {
                     self.capture_running.store(false, Ordering::SeqCst);
                     self.capture = None;
                     self.dictating = false;
+                    self.live = false;
+                    self.overlay.live = false;
                     if self.settings_open {
                         self.settings_status = e.clone();
                     }

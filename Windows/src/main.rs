@@ -15,14 +15,14 @@ mod wav;
 mod winutil;
 
 use crate::audio::start_capture;
-use crate::config::Config;
+use crate::config::{AudioSource, Config};
 use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
 use crate::history_ui::{HistoryWindow, WM_HISTORY_COPY, WM_HISTORY_INSERT};
 use crate::overlay::{bind_app, Overlay, OverlayMode};
 use crate::settings::{SettingsWindow, WM_SETTINGS_DOWNLOAD, WM_SETTINGS_HISTORY, WM_SETTINGS_SAVE};
 use crate::tray::{
-    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_HISTORY, ID_QUIT, ID_SETTINGS,
-    ID_STARTUP, WM_TRAY,
+    Tray, ID_AUTOSTOP, ID_DICTATE, ID_DOWNLOAD_ALL, ID_FOLLOW, ID_HISTORY, ID_LIVE, ID_QUIT,
+    ID_SETTINGS, ID_STARTUP, WM_TRAY,
 };
 use crate::winutil::{app_icon, apply_window_icons, wide, APP_NAME};
 use crossbeam_channel::{unbounded, Receiver, Sender};
@@ -75,6 +75,7 @@ pub struct App {
     follow_focus: bool,
     refocus_target: bool,
     dictating: bool,
+    live: bool,
     ready: bool,
     last_commit_len: usize,
     pending_insert: String,
@@ -201,6 +202,7 @@ fn run_gui() {
             follow_focus: false,
             refocus_target: false,
             dictating: false,
+            live: false,
             ready: false,
             last_commit_len: 0,
             pending_insert: String::new(),
@@ -385,6 +387,7 @@ unsafe extern "system" fn wnd_proc(
 fn handle_command(app: &mut App, id: u16) {
     match id {
         ID_DICTATE => toggle_dictate(app),
+        ID_LIVE => toggle_live(app),
         ID_SETTINGS => {
             app.settings_hwnd = SettingsWindow::open(app.settings_hwnd, &app.config);
         }
@@ -418,26 +421,47 @@ fn toggle_dictate(app: &mut App) {
     if app.dictating {
         finish_dictate(app);
     } else {
-        start_dictate(app);
+        start_session(app, false);
     }
 }
 
-fn start_dictate(app: &mut App) {
+fn toggle_live(app: &mut App) {
+    if app.dictating {
+        finish_dictate(app);
+    } else {
+        start_session(app, true);
+    }
+}
+
+fn start_session(app: &mut App, live: bool) {
     if !app.ready {
         app.overlay.state.status = "Still preparing models…".into();
         app.overlay.show(OverlayMode::Setup);
         let _ = app.cmd_tx.send(EngineCmd::Prepare);
         return;
     }
-    app.target = inject::remember_target();
-    app.follow_focus = app.config.follow_focus;
-    app.refocus_target = app.config.refocus_target && !app.follow_focus;
-    app.focus_key = inject::focused_target();
+    app.live = live;
+    app.overlay.state.live = live;
+    if live {
+        app.target = std::ptr::null_mut();
+        app.follow_focus = false;
+        app.refocus_target = false;
+        app.focus_key = None;
+    } else {
+        app.target = inject::remember_target();
+        app.follow_focus = app.config.follow_focus;
+        app.refocus_target = app.config.refocus_target && !app.follow_focus;
+        app.focus_key = inject::focused_target();
+    }
     app.dictating = true;
     app.last_commit_len = 0;
     app.pending_insert.clear();
     app.session_text.clear();
-    app.overlay.state.status = "Listening…".into();
+    app.overlay.state.status = if live {
+        "Listening to desktop audio…".into()
+    } else {
+        "Listening…".into()
+    };
     app.overlay.state.transcript.clear();
     app.overlay.state.language = app.config.preferred_label();
     app.overlay.state.language_code.clear();
@@ -457,10 +481,21 @@ fn start_dictate(app: &mut App) {
         );
     }
     app.capture_running.store(true, Ordering::SeqCst);
-    match start_capture(app.audio_tx.clone(), app.capture_running.clone()) {
+    let source = if live {
+        AudioSource::Desktop
+    } else {
+        app.config.audio_source
+    };
+    match start_capture(source, app.audio_tx.clone(), app.capture_running.clone()) {
         Ok(cap) => app._capture = Some(cap),
         Err(e) => {
+            app.capture_running.store(false, Ordering::SeqCst);
             app.dictating = false;
+            app.live = false;
+            app.overlay.state.live = false;
+            unsafe {
+                UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
+            }
             app.overlay.state.status = e;
             app.overlay.show(OverlayMode::Error);
             return;
@@ -468,14 +503,14 @@ fn start_dictate(app: &mut App) {
     }
     let _ = app.cmd_tx.send(EngineCmd::Start {
         preferred: app.config.preferred_languages.clone(),
-        auto_stop: app.config.auto_stop,
+        auto_stop: if live { false } else { app.config.auto_stop },
         silence_seconds: app.config.silence_seconds,
         follow_focus: app.follow_focus,
     });
 }
 
 fn follow_focused_box(app: &mut App) {
-    if !app.dictating {
+    if !app.dictating || app.live {
         return;
     }
     // With return-to-original on, typing stays in the first box.
@@ -600,6 +635,8 @@ fn cancel_dictate(app: &mut App) {
     app.capture_running.store(false, Ordering::SeqCst);
     app._capture = None;
     app.dictating = false;
+    app.live = false;
+    app.overlay.state.live = false;
     let _ = app.cmd_tx.send(EngineCmd::Cancel);
     unsafe {
         UnregisterHotKey(APP_HWND.load(Ordering::SeqCst) as HWND, HOTKEY_ESC);
@@ -666,28 +703,36 @@ fn pump_events(app: &mut App) {
             }
             EngineEvt::Commit(piece) => {
                 if !piece.is_empty() {
+                    if app.live {
+                        app.session_text.push_str(&piece);
+                    } else {
+                        follow_focused_box(app);
+                        if app.refocus_target || inject::foreground_is_ours() {
+                            inject::restore_target(app.target);
+                        }
+                        inject::type_text(&piece);
+                        app.pending_insert.push_str(&piece);
+                        app.session_text.push_str(&piece);
+                        app.last_commit_len = app.pending_insert.len();
+                    }
+                }
+            }
+            EngineEvt::ReplaceAll { text } => {
+                if app.live {
+                    app.session_text = text;
+                } else {
                     follow_focused_box(app);
                     if app.refocus_target || inject::foreground_is_ours() {
                         inject::restore_target(app.target);
                     }
-                    inject::type_text(&piece);
-                    app.pending_insert.push_str(&piece);
-                    app.session_text.push_str(&piece);
+                    inject::delete_inserted(&app.pending_insert);
+                    if !text.is_empty() {
+                        inject::type_text(&text);
+                    }
+                    app.pending_insert = text.clone();
+                    app.session_text = text;
                     app.last_commit_len = app.pending_insert.len();
                 }
-            }
-            EngineEvt::ReplaceAll { text } => {
-                follow_focused_box(app);
-                if app.refocus_target || inject::foreground_is_ours() {
-                    inject::restore_target(app.target);
-                }
-                inject::delete_inserted(&app.pending_insert);
-                if !text.is_empty() {
-                    inject::type_text(&text);
-                }
-                app.pending_insert = text.clone();
-                app.session_text = text;
-                app.last_commit_len = app.pending_insert.len();
             }
             EngineEvt::Language { code, name } => {
                 app.overlay.state.language = name;
@@ -702,7 +747,7 @@ fn pump_events(app: &mut App) {
                 }
                 // Insert anything that never arrived as a live commit.
                 // Follow mode types only the current box, so never replay the whole session.
-                if app.pending_insert.trim().is_empty() && !text.trim().is_empty() {
+                if !app.live && app.pending_insert.trim().is_empty() && !text.trim().is_empty() {
                     follow_focused_box(app);
                     if app.refocus_target || inject::foreground_is_ours() {
                         inject::restore_target(app.target);
@@ -712,11 +757,15 @@ fn pump_events(app: &mut App) {
                 }
                 remember_history(app, text.trim());
                 app.dictating = false;
+                app.live = false;
+                app.overlay.state.live = false;
                 app.overlay.hide();
             }
             EngineEvt::Cancelled => {
                 remember_history(app, "");
                 app.dictating = false;
+                app.live = false;
+                app.overlay.state.live = false;
                 app.overlay.hide();
             }
             EngineEvt::Error(e) => {
@@ -724,6 +773,8 @@ fn pump_events(app: &mut App) {
                 app.capture_running.store(false, Ordering::SeqCst);
                 app._capture = None;
                 app.dictating = false;
+                app.live = false;
+                app.overlay.state.live = false;
                 if SettingsWindow::is_open(app.settings_hwnd) {
                     SettingsWindow::set_status(app.settings_hwnd, &e);
                 }

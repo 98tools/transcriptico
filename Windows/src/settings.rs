@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{AudioSource, Config};
 use crate::models::{self, LANGUAGES};
 use crate::theme::Theme;
 use crate::winutil::{
@@ -43,6 +43,7 @@ struct SettingsState {
     follow_focus: bool,
     refocus_target: bool,
     save_history: bool,
+    audio_source: AudioSource,
     silence_seconds: f32,
     scroll: i32,
     status: String,
@@ -100,7 +101,7 @@ impl SettingsWindow {
             let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
             let margin = (16.0 * dpi) as i32;
             let scaled_w = ((560.0 * dpi) as i32).min(area.right - area.left - margin);
-            let scaled_h = ((820.0 * dpi) as i32).min(area.bottom - area.top - margin);
+            let scaled_h = ((860.0 * dpi) as i32).min(area.bottom - area.top - margin);
             windows_sys::Win32::UI::WindowsAndMessaging::SetWindowPos(
                 hwnd,
                 std::ptr::null_mut(),
@@ -158,6 +159,7 @@ impl SettingsWindow {
                 cfg.follow_focus = state.follow_focus;
                 cfg.refocus_target = state.refocus_target;
                 cfg.save_history = state.save_history;
+                cfg.audio_source = state.audio_source;
                 cfg.silence_seconds = state.silence_seconds;
                 cfg.normalize();
             }
@@ -204,6 +206,7 @@ fn state_from_config(config: &Config) -> SettingsState {
         follow_focus: config.follow_focus,
         refocus_target: config.refocus_target,
         save_history: config.save_history,
+        audio_source: config.audio_source,
         silence_seconds: config.silence_seconds,
         scroll: 0,
         status: "Save to keep these languages, silence timeout, and history.".into(),
@@ -254,6 +257,7 @@ struct Layout {
     follow: RECT,
     refocus: RECT,
     history: RECT,
+    audio_source: RECT,
     open_history: RECT,
     save: RECT,
     close: RECT,
@@ -264,7 +268,7 @@ fn layout(w: i32, h: i32, dpi: f32) -> Layout {
     let pad = (20.0 * dpi) as i32;
     let row_h = (30.0 * dpi) as i32;
     let list_top = (78.0 * dpi) as i32;
-    let reserved_below = (430.0 * dpi) as i32;
+    let reserved_below = (470.0 * dpi) as i32;
     let rows = ((h - list_top - reserved_below) / row_h).clamp(4, 8);
     let list_bottom = list_top + row_h * rows;
     Layout {
@@ -316,11 +320,17 @@ fn layout(w: i32, h: i32, dpi: f32) -> Layout {
             right: w - pad,
             bottom: list_bottom + (284.0 * dpi) as i32,
         },
+        audio_source: RECT {
+            left: pad,
+            top: list_bottom + (292.0 * dpi) as i32,
+            right: w - pad,
+            bottom: list_bottom + (324.0 * dpi) as i32,
+        },
         open_history: RECT {
             left: pad,
-            top: list_bottom + (296.0 * dpi) as i32,
+            top: list_bottom + (336.0 * dpi) as i32,
             right: pad + (150.0 * dpi) as i32,
-            bottom: list_bottom + (328.0 * dpi) as i32,
+            bottom: list_bottom + (368.0 * dpi) as i32,
         },
         save: RECT {
             left: w - pad - (188.0 * dpi) as i32,
@@ -703,6 +713,14 @@ unsafe fn draw(hwnd: HWND, hdc: HDC, w: i32, h: i32) {
         );
         draw_pill(
             hdc,
+            lay.audio_source,
+            &format!("Audio source: {}  (click to change)", state.audio_source.label()),
+            theme.bg_elev,
+            theme.text,
+            body_font,
+        );
+        draw_pill(
+            hdc,
             lay.open_history,
             "Open history",
             theme.bg_elev,
@@ -1010,6 +1028,8 @@ unsafe fn handle_click(hwnd: HWND, x: i32, y: i32) {
         state.refocus_target = !state.refocus_target;
     } else if hit(lay.history, x, y) {
         state.save_history = !state.save_history;
+    } else if hit(lay.audio_source, x, y) {
+        state.audio_source = state.audio_source.next();
     } else if hit(lay.open_history, x, y) {
         PostMessageW(parent, WM_SETTINGS_HISTORY, hwnd as usize, 0);
     } else if hit(lay.save, x, y) {
