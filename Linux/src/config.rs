@@ -33,7 +33,7 @@ pub struct Config {
     /// Keep each finished or cancelled dictation so it can be copied or inserted later.
     #[serde(default)]
     pub save_history: bool,
-    /// Microphone, desktop playback, or both mixed together.
+    /// Microphone, PC playback, or both mixed together. Default is both.
     #[serde(default)]
     pub audio_source: AudioSource,
 }
@@ -41,26 +41,36 @@ pub struct Config {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioSource {
-    #[default]
     Microphone,
     Desktop,
+    #[default]
     Both,
 }
 
 impl AudioSource {
-    pub fn label(self) -> &'static str {
-        match self {
-            AudioSource::Microphone => "Microphone",
-            AudioSource::Desktop => "Desktop audio",
-            AudioSource::Both => "Microphone and desktop audio",
+    pub fn mic_on(self) -> bool {
+        matches!(self, AudioSource::Microphone | AudioSource::Both)
+    }
+
+    pub fn desktop_on(self) -> bool {
+        matches!(self, AudioSource::Desktop | AudioSource::Both)
+    }
+
+    pub fn with_mic(self, on: bool) -> Self {
+        match (on, self.desktop_on()) {
+            (true, true) => AudioSource::Both,
+            (true, false) => AudioSource::Microphone,
+            (false, true) => AudioSource::Desktop,
+            (false, false) => self,
         }
     }
 
-    pub fn next(self) -> Self {
-        match self {
-            AudioSource::Microphone => AudioSource::Desktop,
-            AudioSource::Desktop => AudioSource::Both,
-            AudioSource::Both => AudioSource::Microphone,
+    pub fn with_desktop(self, on: bool) -> Self {
+        match (self.mic_on(), on) {
+            (true, true) => AudioSource::Both,
+            (true, false) => AudioSource::Microphone,
+            (false, true) => AudioSource::Desktop,
+            (false, false) => self,
         }
     }
 }
@@ -83,7 +93,7 @@ impl Default for Config {
             follow_focus: false,
             refocus_target: false,
             save_history: false,
-            audio_source: AudioSource::Microphone,
+            audio_source: AudioSource::Both,
         }
     }
 }

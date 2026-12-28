@@ -27,7 +27,7 @@ Open **Settings** from the tray icon, or hover the popup and click the settings 
 - turn on **Type only new speech into each text box I click**
 - choose **Return to the original text box when typing**
 - turn on **Save dictation history**
-- click **Audio source** to cycle **Microphone**, **Desktop audio**, and **Microphone and desktop audio**. Save Settings to keep the choice. Regular dictation then hears that source.
+- turn **Microphone** and **PC audio** on or off with the two icon buttons. Both are on by default. At least one stays on. Save Settings to keep the choice. Regular dictation then hears the selected inputs.
 
 Both of those typing options are off by default. With neither chosen, dictation keeps one continuous transcript and writes the whole sentence. If you click another text box, that box also receives the whole sentence so far, then the rest of the dictation continues there.
 

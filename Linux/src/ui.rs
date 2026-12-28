@@ -646,27 +646,37 @@ fn draw_settings(ui: &mut egui::Ui, app: &mut App) {
         );
     });
     ui.checkbox(&mut app.settings.save_history, "Save dictation history");
+    ui.add_space(4.0);
+    ui.label("Voice input");
     ui.horizontal(|ui| {
-        ui.label("Audio source");
-        egui::ComboBox::from_id_salt("audio_source")
-            .selected_text(app.settings.audio_source.label())
-            .show_ui(ui, |ui| {
-                ui.selectable_value(
-                    &mut app.settings.audio_source,
-                    AudioSource::Microphone,
-                    AudioSource::Microphone.label(),
-                );
-                ui.selectable_value(
-                    &mut app.settings.audio_source,
-                    AudioSource::Desktop,
-                    AudioSource::Desktop.label(),
-                );
-                ui.selectable_value(
-                    &mut app.settings.audio_source,
-                    AudioSource::Both,
-                    AudioSource::Both.label(),
-                );
-            });
+        if source_toggle(
+            ui,
+            app.settings.audio_source.mic_on(),
+            SourceIcon::Microphone,
+            "Microphone",
+            theme,
+        )
+        .clicked()
+        {
+            app.settings.audio_source = app
+                .settings
+                .audio_source
+                .with_mic(!app.settings.audio_source.mic_on());
+        }
+        if source_toggle(
+            ui,
+            app.settings.audio_source.desktop_on(),
+            SourceIcon::Pc,
+            "PC audio",
+            theme,
+        )
+        .clicked()
+        {
+            app.settings.audio_source = app
+                .settings
+                .audio_source
+                .with_desktop(!app.settings.audio_source.desktop_on());
+        }
     });
     if ui.button("Open history").clicked() {
         app.send(UiCmd::History);
@@ -799,6 +809,68 @@ fn ellipsize(text: &str, max: usize) -> String {
         format!("{taken}…")
     } else {
         taken
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SourceIcon {
+    Microphone,
+    Pc,
+}
+
+fn source_toggle(
+    ui: &mut egui::Ui,
+    on: bool,
+    icon: SourceIcon,
+    label: &str,
+    theme: Theme,
+) -> egui::Response {
+    let (fill, text) = if on {
+        (theme.accent, theme.accent_text)
+    } else {
+        (theme.bg_elev, theme.text)
+    };
+    let response = ui.add(
+        egui::Button::new(egui::RichText::new(format!("     {label}")).color(text))
+            .fill(fill)
+            .min_size(Vec2::new(148.0, 36.0)),
+    );
+    let icon_center = Pos2::new(response.rect.left() + 18.0, response.rect.center().y);
+    paint_source_icon(ui, icon_center, icon, text);
+    response
+}
+
+fn paint_source_icon(ui: &egui::Ui, center: Pos2, icon: SourceIcon, color: Color32) {
+    let painter = ui.painter();
+    match icon {
+        SourceIcon::Microphone => {
+            painter.circle_stroke(center + Vec2::new(0.0, -3.0), 5.0, Stroke::new(1.6, color));
+            painter.line_segment(
+                [
+                    center + Vec2::new(0.0, 2.0),
+                    center + Vec2::new(0.0, 7.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+            painter.line_segment(
+                [
+                    center + Vec2::new(-4.0, 7.0),
+                    center + Vec2::new(4.0, 7.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+        }
+        SourceIcon::Pc => {
+            let screen = Rect::from_center_size(center + Vec2::new(0.0, -2.0), Vec2::new(14.0, 10.0));
+            painter.rect_stroke(screen, 1.5, Stroke::new(1.6, color), egui::StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    center + Vec2::new(-4.0, 6.0),
+                    center + Vec2::new(4.0, 6.0),
+                ],
+                Stroke::new(1.6, color),
+            );
+        }
     }
 }
 
