@@ -80,3 +80,13 @@ body {
 .tc-listening {
   animation: tc-listen 1.5s ease-out infinite;
 }
+
+@keyframes tc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tc-spin {
+  animation: tc-spin 0.7s linear infinite;
+}

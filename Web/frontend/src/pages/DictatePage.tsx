@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Copy, Mic, Square, Upload } from 'lucide-react'
+import { Copy, LoaderCircle, Mic, Square, Upload } from 'lucide-react'
 import { useAppState } from '../app/useAppState'
 import { transcribeAudioFile } from '../engine/files'
 import { appendText } from '../engine/text'
@@ -19,9 +19,11 @@ export function DictatePage() {
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [arming, setArming] = useState(false)
 
+  const starting = arming || !!view?.starting
   const dictating = !!view?.dictating
-  const live = dictating ? view?.transcript ?? '' : ''
+  const live = dictating && !starting ? view?.transcript ?? '' : ''
   const shown = live ? appendText(field, live) : field
   const rtl = isRtlText(shown)
   const ready = !!view?.ready
@@ -38,6 +40,10 @@ export function DictatePage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [controller, dictating])
+
+  useEffect(() => {
+    if (view?.starting || (view && !view.dictating)) setArming(false)
+  }, [view])
 
   async function chooseEngine(engine: EngineMode) {
     if (engine === config.engine) return
@@ -105,13 +111,14 @@ export function DictatePage() {
     fileStatus ||
     (view?.mode === 'error' ? view.status : '') ||
     (view?.mode === 'setup' ? view.status : '') ||
+    (starting ? (view?.starting ? view.status : 'Starting microphone…') : '') ||
     (dictating ? view?.status : '') ||
     (ready ? 'Ready.' : view?.status ?? 'Loading…')
 
   const statusTone =
     bootError || view?.mode === 'error'
       ? 'text-[var(--tc-danger)]'
-      : dictating
+      : starting || dictating
         ? 'text-[var(--tc-accent)]'
         : 'text-[var(--tc-muted)]'
 
@@ -157,36 +164,49 @@ export function DictatePage() {
               void controller?.boot()
               return
             }
+            if (!dictating) setArming(true)
             void controller?.start()
           }}
           className={`mx-auto flex h-20 w-20 items-center justify-center rounded-full text-white shadow-md disabled:opacity-50 ${
-            dictating ? 'tc-listening bg-[var(--tc-danger)]' : 'bg-[var(--tc-accent)]'
+            starting
+              ? 'bg-[var(--tc-accent)]'
+              : dictating
+                ? 'tc-listening bg-[var(--tc-danger)]'
+                : 'bg-[var(--tc-accent)]'
           }`}
-          aria-label={view?.mode === 'error' ? 'Retry' : dictating ? 'Done' : 'Dictate'}
+          aria-label={view?.mode === 'error' ? 'Retry' : starting ? 'Cancel' : dictating ? 'Done' : 'Dictate'}
+          aria-busy={starting}
         >
-          {dictating ? <Square className="h-7 w-7 fill-current" /> : <Mic className="h-8 w-8" />}
+          {starting ? (
+            <LoaderCircle className="h-8 w-8 tc-spin" />
+          ) : dictating ? (
+            <Square className="h-7 w-7 fill-current" />
+          ) : (
+            <Mic className="h-8 w-8" />
+          )}
         </button>
         <p className="mt-3 mb-0 text-base font-semibold">
-          {view?.mode === 'error' ? 'Retry' : dictating ? 'Done' : 'Dictate'}
+          {view?.mode === 'error' ? 'Retry' : starting ? 'Starting…' : dictating ? 'Done' : 'Dictate'}
         </p>
         <p className={`mt-1 mb-0 min-h-5 text-sm ${statusTone}`}>
           {status}
           {view?.progressLabel ? ` ${view.progressLabel}` : ''}
         </p>
-        {dictating && (
+        {dictating && !starting && (
           <div className="mx-auto mt-3 h-1.5 w-40 overflow-hidden rounded-full bg-[var(--tc-surface-2)]">
             <div className="h-full rounded-full bg-[var(--tc-danger)] transition-[width] duration-75" style={{ width: `${Math.max(8, Math.round(level * 100))}%` }} />
           </div>
         )}
-        {dictating && view?.language && (
+        {dictating && !starting && view?.language && (
           <p className="mt-2 mb-0 text-xs tabular-nums text-[var(--tc-muted)]">{view.language}</p>
         )}
         {dictating && (
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
+              disabled={starting}
               onClick={() => void controller?.start()}
-              className="rounded-lg bg-[var(--tc-accent)] px-3 py-1.5 text-sm font-medium text-white dark:text-[#003258]"
+              className="rounded-lg bg-[var(--tc-accent)] px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 dark:text-[#003258]"
             >
               Done
             </button>

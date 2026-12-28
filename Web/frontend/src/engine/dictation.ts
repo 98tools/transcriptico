@@ -25,6 +25,7 @@ export type DictationView = {
   progressLabel: string
   ready: boolean
   dictating: boolean
+  starting: boolean
 }
 
 type Listener = (view: DictationView, fieldText: string) => void
@@ -43,6 +44,7 @@ const emptyView = (): DictationView => ({
   progressLabel: '',
   ready: false,
   dictating: false,
+  starting: false,
 })
 
 export class DictationController {
@@ -67,6 +69,8 @@ export class DictationController {
   private fileWaiters: Array<(msg: Record<string, unknown>) => void> = []
   private cloud: AnyCloudSession | null = null
   private usingLocal = false
+  private startSeq = 0
+  private cloudLive = false
 
   constructor(config: Config) {
     this.config = config
@@ -238,68 +242,104 @@ export class DictationController {
       this.setView({ mode: 'setup', status: 'The models are still preparing.' })
       return
     }
+    if (this.view.starting) {
+      await this.cancel()
+      return
+    }
     if (this.view.dictating) {
       await this.finish()
       return
     }
-    if (usesCloud(this.config)) {
-      try {
-        await ensureSession()
-      } catch (err) {
-        this.setView({
-          mode: 'error',
-          status: err instanceof Error ? err.message : 'Could not start a guest session.',
-          dictating: false,
-        })
-        return
-      }
-    }
+    const seq = ++this.startSeq
     this.committed = ''
     this.partial = ''
     this.chunks = []
     this.sessionReady = false
     this.speechSeen = false
+    this.cloudLive = false
     this.detectAny = this.view.idleLang === 'auto'
     this.usingLocal = this.config.engine === 'local'
-    this.allowed =
-      this.view.idleLang !== 'auto'
-        ? [this.view.idleLang]
-        : usesCloud(this.config)
-          ? this.config.preferred_languages
-          : await downloadedLanguages()
-    if (this.allowed.length === 0) {
-      this.allowed = this.config.preferred_languages.length ? this.config.preferred_languages : ['en']
-    }
-    this.sessionLang = this.view.idleLang !== 'auto' ? this.view.idleLang : this.allowed.length === 1 ? this.allowed[0] : 'auto'
+    this.sessionLang = this.view.idleLang !== 'auto' ? this.view.idleLang : 'auto'
     this.started = performance.now()
     this.lastVoice = this.started
     this.setView({
       mode: 'listening',
       dictating: true,
+      starting: true,
       transcript: '',
       detectAny: this.detectAny,
       level: 0,
-      status: this.sessionLang === 'auto' ? 'Listening… detecting language' : 'Listening…',
+      status: 'Starting microphone…',
       languageCode: this.sessionLang === 'auto' ? '' : this.sessionLang,
       language: this.sessionLang === 'auto' ? 'Detecting…' : languageName(this.sessionLang),
     })
     try {
+      const micPromise = openMic((pcm) => this.onAudio(pcm), true)
+      const sessionPromise = usesCloud(this.config) ? ensureSession() : Promise.resolve()
+      this.allowed =
+        this.view.idleLang !== 'auto'
+          ? [this.view.idleLang]
+          : usesCloud(this.config)
+            ? this.config.preferred_languages
+            : await downloadedLanguages()
+      if (this.allowed.length === 0) {
+        this.allowed = this.config.preferred_languages.length ? this.config.preferred_languages : ['en']
+      }
+      if (this.view.idleLang === 'auto' && this.allowed.length === 1 && !usesCloud(this.config)) {
+        this.sessionLang = this.allowed[0]
+      }
+      await sessionPromise
+      if (seq !== this.startSeq) {
+        this.mic = await micPromise.catch(() => null)
+        this.stopMic()
+        return
+      }
+      this.mic = await micPromise
+      if (seq !== this.startSeq) {
+        this.stopMic()
+        return
+      }
+      this.setView({
+        starting: false,
+        status: usesCloud(this.config)
+          ? 'Connecting to cloud recognition…'
+          : this.sessionLang === 'auto'
+            ? 'Listening… detecting language'
+            : 'Listening…',
+        languageCode: this.sessionLang === 'auto' ? '' : this.sessionLang,
+        language: this.sessionLang === 'auto' ? 'Detecting…' : languageName(this.sessionLang),
+      })
       if (usesCloud(this.config)) {
         await this.startCloud(this.sessionLang)
+        if (seq !== this.startSeq) {
+          this.cloud?.cancel()
+          this.cloud = null
+          this.stopMic()
+          return
+        }
+        this.cloudLive = true
+        if (this.cloud) {
+          for (const chunk of this.chunks) this.cloud.push(chunk)
+        }
+        this.setView({
+          status: this.sessionLang === 'auto' ? 'Listening… detecting language' : 'Listening…',
+        })
         if (this.config.engine === 'hybrid') {
           void this.prepareLocalThenSwitch()
         }
       } else if (this.sessionLang !== 'auto') {
         await this.beginLanguage(this.sessionLang)
       }
-      this.mic = await openMic((pcm) => this.onAudio(pcm), true)
     } catch (err) {
+      if (seq !== this.startSeq) return
       this.stopMic()
       this.cloud?.cancel()
       this.cloud = null
+      this.cloudLive = false
       this.setView({
         mode: 'error',
         dictating: false,
+        starting: false,
         level: 0,
         status: err instanceof Error ? err.message : 'No microphone found',
       })
@@ -368,6 +408,7 @@ export class DictationController {
   private async switchToLocal(): Promise<void> {
     if (this.usingLocal || !this.view.dictating) return
     this.usingLocal = true
+    this.cloudLive = false
     const cloud = this.cloud
     this.cloud = null
     cloud?.close()
@@ -389,7 +430,9 @@ export class DictationController {
         mode: 'error',
         status: event.message || 'Cloud recognition error',
         dictating: false,
+        starting: false,
       })
+      this.cloudLive = false
       this.stopMic()
       this.cloud?.close()
       this.cloud = null
@@ -427,7 +470,7 @@ export class DictationController {
       this.speechSeen = true
       this.lastVoice = now
     }
-    if (this.cloud) {
+    if (this.cloudLive && this.cloud) {
       this.cloud.push(pcm)
     } else if (!this.sessionReady && this.sessionLang === 'auto') {
       void this.maybeDetect()
@@ -538,6 +581,10 @@ export class DictationController {
   }
 
   async finish(): Promise<void> {
+    if (this.view.starting) {
+      await this.cancel()
+      return
+    }
     if (!this.view.dictating && this.view.mode !== 'listening') return
     this.stopMic()
     if (this.cloud) {
@@ -570,9 +617,11 @@ export class DictationController {
       await pushHistory(text)
       this.historyListeners.forEach((fn) => fn())
     }
+    this.cloudLive = false
     this.setView({
       mode: 'hidden',
       dictating: false,
+      starting: false,
       transcript: text,
       level: 0,
       status: 'Ready',
@@ -583,7 +632,9 @@ export class DictationController {
   }
 
   async cancel(): Promise<void> {
-    if (!this.view.dictating) return
+    if (!this.view.dictating && !this.view.starting) return
+    this.startSeq++
+    this.cloudLive = false
     this.stopMic()
     if (this.cloud) {
       this.cloud.cancel()
@@ -597,6 +648,7 @@ export class DictationController {
     this.setView({
       mode: 'hidden',
       dictating: false,
+      starting: false,
       transcript: '',
       level: 0,
       status: 'Ready',
@@ -610,7 +662,7 @@ export class DictationController {
 
   private onEngine(msg: Record<string, unknown>) {
     if (msg.type === 'error') {
-      this.setView({ mode: 'error', status: String(msg.text ?? 'Recognition error'), dictating: false })
+      this.setView({ mode: 'error', status: String(msg.text ?? 'Recognition error'), dictating: false, starting: false })
       this.stopMic()
       return
     }
