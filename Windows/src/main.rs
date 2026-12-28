@@ -15,7 +15,7 @@ mod wav;
 mod winutil;
 
 use crate::audio::start_capture;
-use crate::config::{AudioSource, Config};
+use crate::config::Config;
 use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
 use crate::history_ui::{HistoryWindow, WM_HISTORY_COPY, WM_HISTORY_INSERT};
 use crate::overlay::{bind_app, Overlay, OverlayMode};
@@ -458,7 +458,11 @@ fn start_session(app: &mut App, live: bool) {
     app.pending_insert.clear();
     app.session_text.clear();
     app.overlay.state.status = if live {
-        "Listening to desktop audio…".into()
+        if app.config.listen_source.desktop_on() && !app.config.listen_source.mic_on() {
+            "Listening to PC audio…".into()
+        } else {
+            "Listening…".into()
+        }
     } else {
         "Listening…".into()
     };
@@ -482,9 +486,9 @@ fn start_session(app: &mut App, live: bool) {
     }
     app.capture_running.store(true, Ordering::SeqCst);
     let source = if live {
-        AudioSource::Desktop
+        app.config.listen_source
     } else {
-        app.config.audio_source
+        app.config.dictate_source
     };
     match start_capture(source, app.audio_tx.clone(), app.capture_running.clone()) {
         Ok(cap) => app._capture = Some(cap),

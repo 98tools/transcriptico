@@ -17,7 +17,7 @@ Recognition and language detection run **on-device** with:
 5. Hover the popup to show language buttons, **Copy**, **Done**, **Cancel**, **Settings**, and **History**. Drag across the text to select it, then click **Copy** or press **Ctrl+C**. If the text is taller than the popup, scroll with the mouse wheel.
 6. If the detected language is wrong, hover the popup and click the right language. Dictation keeps going, the speech already captured is transcribed again in that language, and the text already typed is replaced. The globe button detects any language, not only the ones checked in Settings. If more languages are selected than fit on the row, open the dropdown for the rest.
 7. Pause, hover and click **Done**, or press the hotkey again to finish. **Esc** cancels.
-8. To caption a movie or other playback, open the tray menu and choose **Live transcription**. The popup shows captions from desktop audio and does not type into another app. Click **Done**, the hotkey, or **Live transcription** again to stop.
+8. To caption a movie or other playback, open the tray menu and choose **Listen**. The popup shows the transcript and does not type into another app. Listen uses PC audio by default. Click **Done**, the hotkey, or **Listen** again to stop.
 
 The first time dictation needs the keyboard, the desktop asks to allow remote keyboard access. The first time the global shortcut is registered, the desktop asks to bind **Ctrl+Alt+Space**. Later launches reuse that shortcut. Accept the prompt so dictation can start from another app and type into the focused field. **Esc** cancels only while dictation is running.
 
@@ -29,7 +29,9 @@ Open **Settings** from the tray icon, or hover the popup and click the settings 
 - turn on **Type only new speech into each text box I click**
 - choose **Return to the original text box when typing**
 - turn on **Save dictation history**
-- turn **Microphone** and **PC audio** on or off with the two icon buttons. Both are on by default. At least one stays on. Save Settings to keep the choice. Regular dictation then hears the selected inputs. PC audio needs a monitor or loopback source from PulseAudio or PipeWire.
+- set **Dictate** inputs with **Microphone** and **PC audio**. Dictate is speak-and-write, and the default is microphone only
+- set **Listen** inputs with **Microphone** and **PC audio**. Listen only displays the transcript, and the default is PC audio only
+- turn either input on or off for each mode. At least one stays on. Save Settings to keep the choice. PC audio needs a monitor or loopback source from PulseAudio or PipeWire.
 
 Both of those typing options are off by default. With neither chosen, dictation keeps one continuous transcript and writes the whole sentence. If you click another text box, that box also receives the whole sentence so far, then the rest of the dictation continues there.
 

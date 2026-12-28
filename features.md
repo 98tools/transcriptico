@@ -144,7 +144,10 @@ Present.
 - Dictation can also finish from the popup **Done** button, or automatically after silence when automatic stop is on.
 - Finishing keeps the text that was already typed. If some recognized text never arrived as a live commit, that remaining text is typed once at the end.
 - Cancel hides the popup and stops audio capture. Text already typed into the target app stays there. Cancel does not delete it.
-- Regular dictation uses the voice inputs saved in Settings. The default is the microphone and PC audio together. The user can turn either input on or off. At least one stays on.
+- Desktop platforms have two modes. **Dictate** listens and writes the recognized text into the focused app. **Listen** only transcribes and shows the text in the popup. Listen never types into another app.
+- Dictate uses the Dictate inputs saved in Settings. The default is the microphone only.
+- Listen uses the Listen inputs saved in Settings. The default is PC audio only.
+- In Settings, each mode has **Microphone** and **PC audio** buttons. The user can turn either input on or off for that mode. At least one stays on for each mode.
 - After Done, silence stop, Esc, Cancel, or an error, the popup closes or shows the error. The next dictation starts with an empty transcript.
 
 ## Automatic stop
@@ -157,7 +160,7 @@ Present.
 - The wait can be set from 1 to 60 seconds.
 - Automatic stop happens only after speech has been heard, a language session is ready, at least 1.2 seconds have passed since dictation started, and the silence wait has elapsed.
 - If automatic stop is off, dictation continues until the user finishes or cancels it.
-- Live transcription never stops automatically after silence. It continues until the user finishes or cancels it.
+- Listen never stops automatically after silence. It continues until the user finishes or cancels it.
 
 ## Language detection and correction
 
@@ -218,7 +221,7 @@ Present.
 
 - The popup sits above the taskbar, centered in the work area, and stays above other windows.
 - It does not take keyboard focus, so the target text box can keep receiving typed text.
-- When the pointer is not over it, the popup is compact and shows the live transcript only. Empty live text is shown as **Listening…**, or as **Listening to desktop audio…** during live transcription.
+- When the pointer is not over it, the popup is compact and shows the live transcript only. Empty live text is shown as **Listening…**, or as **Listening to PC audio…** during Listen when PC audio is the only input.
 - Hovering expands the popup and shows the controls: language chips, the globe button, the overflow dropdown when needed, **Copy**, **Cancel**, **Done**, Settings, and History.
 - The compact popup is narrower than the expanded popup. The transcript area grows with the text up to a limit, then scrolls.
 - The user can drag across the transcript to select text. Double-click selects all.
@@ -254,7 +257,9 @@ Other settings:
 - **Type only new speech into each text box I click**. Default: off.
 - **Return to the original text box when typing**. Default: off. Disabled while follow-the-text-box is on.
 - **Save dictation history**. Default: off.
-- **Voice input**. Two buttons, **Microphone** and **PC audio**, each with an icon and a label. Clicking a button turns that input on or off. Default: both on. At least one stays on. Saving keeps the choice for regular dictation.
+- **Dictate · speak and write**. **Microphone** and **PC audio** buttons for Dictate. Default: Microphone on, PC audio off.
+- **Listen · listen and display**. **Microphone** and **PC audio** buttons for Listen. Default: PC audio on, Microphone off.
+- Each of those buttons has an icon and a label. Clicking a button turns that input on or off for that mode. At least one input stays on for each mode. Saving keeps both choices.
 - **Download checked** downloads the packs for the languages currently checked.
 - **Open history** opens the History window.
 - **Save** stores the settings. **Close** closes the window.
@@ -274,7 +279,8 @@ Default settings:
 | Follow each text box | Off |
 | Return to the original text box | Off |
 | Save dictation history | Off |
-| Voice input | Microphone and PC audio |
+| Dictate inputs | Microphone |
+| Listen inputs | PC audio |
 
 Older config files that stored a single `language` value still load. An empty preferred-language list with a specific old language is treated as that one language.
 
@@ -312,7 +318,7 @@ Present.
 The tray icon tooltip is `transcriptico  •  Ctrl+Shift+Space` on Windows, and `transcriptico  •  Ctrl+Alt+Space` on Linux. Right-click opens:
 
 - Dictate, with the hotkey shown
-- Live transcription
+- Listen
 - Settings
 - History
 - The current language label, which is not clickable
@@ -329,10 +335,10 @@ Other platforms must expose the same actions from the platform's normal menu, ev
 Present on Windows and Linux.
 
 - The desktop app can hear system playback, not only the microphone. On Windows this uses WASAPI loopback of the default output device. On Linux it uses a monitor or loopback input when the desktop provides one.
-- Settings includes **Microphone** and **PC audio** buttons. Saving those buttons changes what regular dictation hears. The default is both.
-- **Live transcription** is on the tray or app menu. It captures desktop audio, shows captions in the popup, and does not type into another app. This is the mode for watching a movie or listening to playback.
-- Live transcription uses the same language settings, popup, Copy, Done, Cancel, and Esc as dictation.
-- The hotkey still starts or finishes dictation. While live transcription is running, the hotkey, tray Dictate, tray Live transcription, and tray click finish that session.
+- Settings has separate **Microphone** and **PC audio** buttons for Dictate and for Listen.
+- **Listen** is on the tray or app menu. It transcribes the selected Listen inputs, shows captions in the popup, and does not type into another app. This is the mode for watching a movie or listening to playback.
+- Listen uses the same language settings, popup, Copy, Done, Cancel, and Esc as dictation.
+- The hotkey still starts or finishes Dictate. While Listen is running, the hotkey, tray Dictate, tray Listen, and tray click finish that session.
 - If desktop audio cannot be captured, the popup shows the error.
 
 ## Command line

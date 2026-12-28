@@ -82,7 +82,7 @@ impl Tray for AppTray {
             }
             .into(),
             StandardItem {
-                label: "Live transcription".into(),
+                label: "Listen".into(),
                 activate: Box::new({
                     let tx = tx.clone();
                     move |_| {

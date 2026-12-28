@@ -65,7 +65,7 @@ impl Tray {
         unsafe {
             let menu = CreatePopupMenu();
             append(menu, ID_DICTATE, "Dictate    Ctrl+Shift+Space", false);
-            append(menu, ID_LIVE, "Live transcription", false);
+            append(menu, ID_LIVE, "Listen", false);
             append(menu, ID_SETTINGS, "Settings…", false);
             append(menu, ID_HISTORY, "History…", false);
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());

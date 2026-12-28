@@ -15,7 +15,7 @@ mod wav;
 mod x11win;
 
 use crate::audio::start_capture;
-use crate::config::{AudioSource, Config};
+use crate::config::Config;
 use crate::engine::{spawn as spawn_engine, EngineCmd, EngineEvt};
 use crate::hotkey::{spawn as spawn_hotkey, HotkeyEvt};
 use crate::inject::Target;
@@ -396,7 +396,11 @@ impl App {
         self.settings_open = false;
         self.history_open = false;
         self.overlay.status = if live {
-            "Listening to desktop audio…".into()
+            if self.config.listen_source.desktop_on() && !self.config.listen_source.mic_on() {
+                "Listening to PC audio…".into()
+            } else {
+                "Listening…".into()
+            }
         } else {
             "Listening…".into()
         };
@@ -426,9 +430,9 @@ impl App {
         }
         self.capture_running.store(true, Ordering::SeqCst);
         let source = if live {
-            AudioSource::Desktop
+            self.config.listen_source
         } else {
-            self.config.audio_source
+            self.config.dictate_source
         };
         match start_capture(source, self.audio_tx.clone(), self.capture_running.clone()) {
             Ok(cap) => self.capture = Some(cap),

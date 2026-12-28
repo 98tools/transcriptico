@@ -5,6 +5,12 @@ use std::path::PathBuf;
 fn default_silence() -> f32 {
     3.0
 }
+fn default_dictate_source() -> AudioSource {
+    AudioSource::Microphone
+}
+fn default_listen_source() -> AudioSource {
+    AudioSource::Desktop
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Config {
@@ -33,9 +39,12 @@ pub struct Config {
     /// Keep each finished or cancelled dictation so it can be copied or inserted later.
     #[serde(default)]
     pub save_history: bool,
-    /// Microphone, PC playback, or both mixed together. Default is both.
-    #[serde(default)]
-    pub audio_source: AudioSource,
+    /// Inputs for Dictate, the speak-and-write mode. Default: microphone.
+    #[serde(default = "default_dictate_source")]
+    pub dictate_source: AudioSource,
+    /// Inputs for Listen, the listen-and-display mode. Default: PC audio.
+    #[serde(default = "default_listen_source")]
+    pub listen_source: AudioSource,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +102,8 @@ impl Default for Config {
             follow_focus: false,
             refocus_target: false,
             save_history: false,
-            audio_source: AudioSource::Both,
+            dictate_source: AudioSource::Microphone,
+            listen_source: AudioSource::Desktop,
         }
     }
 }

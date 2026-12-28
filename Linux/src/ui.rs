@@ -69,7 +69,8 @@ pub struct SettingsState {
     pub follow_focus: bool,
     pub refocus_target: bool,
     pub save_history: bool,
-    pub audio_source: AudioSource,
+    pub dictate_source: AudioSource,
+    pub listen_source: AudioSource,
     pub silence_seconds: f32,
 }
 
@@ -94,7 +95,8 @@ impl SettingsState {
             follow_focus: config.follow_focus,
             refocus_target: config.refocus_target,
             save_history: config.save_history,
-            audio_source: config.audio_source,
+            dictate_source: config.dictate_source,
+            listen_source: config.listen_source,
             silence_seconds: config.silence_seconds,
         }
     }
@@ -112,7 +114,8 @@ impl SettingsState {
         cfg.follow_focus = self.follow_focus;
         cfg.refocus_target = self.refocus_target;
         cfg.save_history = self.save_history;
-        cfg.audio_source = self.audio_source;
+        cfg.dictate_source = self.dictate_source;
+        cfg.listen_source = self.listen_source;
         cfg.silence_seconds = self.silence_seconds;
         cfg.normalize();
         cfg
@@ -345,7 +348,7 @@ pub fn display_text(state: &OverlayState) -> String {
             if !status.is_empty() && status != "Listening…" && status != "Ready" {
                 status.to_string()
             } else if state.live {
-                "Listening to desktop audio…".into()
+                "Listening to PC audio…".into()
             } else {
                 "Listening…".into()
             }
@@ -647,37 +650,11 @@ fn draw_settings(ui: &mut egui::Ui, app: &mut App) {
     });
     ui.checkbox(&mut app.settings.save_history, "Save dictation history");
     ui.add_space(4.0);
-    ui.label("Voice input");
-    ui.horizontal(|ui| {
-        if source_toggle(
-            ui,
-            app.settings.audio_source.mic_on(),
-            SourceIcon::Microphone,
-            "Microphone",
-            theme,
-        )
-        .clicked()
-        {
-            app.settings.audio_source = app
-                .settings
-                .audio_source
-                .with_mic(!app.settings.audio_source.mic_on());
-        }
-        if source_toggle(
-            ui,
-            app.settings.audio_source.desktop_on(),
-            SourceIcon::Pc,
-            "PC audio",
-            theme,
-        )
-        .clicked()
-        {
-            app.settings.audio_source = app
-                .settings
-                .audio_source
-                .with_desktop(!app.settings.audio_source.desktop_on());
-        }
-    });
+    ui.label("Dictate  ·  speak and write");
+    source_row(ui, &mut app.settings.dictate_source, theme);
+    ui.add_space(4.0);
+    ui.label("Listen  ·  listen and display");
+    source_row(ui, &mut app.settings.listen_source, theme);
     if ui.button("Open history").clicked() {
         app.send(UiCmd::History);
     }
@@ -816,6 +793,18 @@ fn ellipsize(text: &str, max: usize) -> String {
 enum SourceIcon {
     Microphone,
     Pc,
+}
+
+fn source_row(ui: &mut egui::Ui, source: &mut AudioSource, theme: Theme) {
+    ui.horizontal(|ui| {
+        if source_toggle(ui, source.mic_on(), SourceIcon::Microphone, "Microphone", theme).clicked()
+        {
+            *source = source.with_mic(!source.mic_on());
+        }
+        if source_toggle(ui, source.desktop_on(), SourceIcon::Pc, "PC audio", theme).clicked() {
+            *source = source.with_desktop(!source.desktop_on());
+        }
+    });
 }
 
 fn source_toggle(

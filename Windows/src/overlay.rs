@@ -783,7 +783,7 @@ fn display_text(state: &OverlayState) -> String {
         OverlayMode::Error => state.status.clone(),
         _ => {
             if state.live {
-                "Listening to desktop audio…".into()
+                "Listening to PC audio…".into()
             } else {
                 "Listening…".into()
             }
